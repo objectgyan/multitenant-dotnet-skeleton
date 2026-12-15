@@ -4,6 +4,7 @@ using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
 using Azure.Core;
 using Skeleton.Core.Conversation;
+using Skeleton.Core.Tenancy;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
@@ -161,6 +162,47 @@ public sealed class FakeCredential : TokenCredential
 
     public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
         new(GetToken(requestContext, cancellationToken));
+}
+
+// Tenant profiles for the token budget: each tenant's own budget, or none (the platform default).
+// A tenant marked missing has no profile, as if its settings were gone.
+public sealed class FakeProfiles : ITenantProfiles
+{
+    private static readonly ReplyCatalog Replies =
+        ReplyCatalog.Create(Enum.GetValues<FixedReply>().ToDictionary(ReplyCatalog.SettingName, reply => $"Wording for {reply}"));
+
+    private readonly Dictionary<TenantId, int?> _budgets = [];
+    private readonly HashSet<TenantId> _missing = [];
+
+    public FakeProfiles Budget(TenantContext tenant, int tokensPerMinute)
+    {
+        _budgets[tenant.TenantId] = tokensPerMinute;
+        return this;
+    }
+
+    public FakeProfiles Missing(TenantContext tenant)
+    {
+        _missing.Add(tenant.TenantId);
+        return this;
+    }
+
+    public Task<TenantProfile?> FindAsync(TenantContext tenant, CancellationToken cancellationToken) =>
+        Task.FromResult(_missing.Contains(tenant.TenantId)
+            ? null
+            : new TenantProfile(
+                new TenantRecord(tenant.TenantId, "Fictional Shop", new WebChatEntry("pk_test_fictionalshop0001", ["https://www.shop.example.com"])),
+                Replies,
+                _budgets.GetValueOrDefault(tenant.TenantId)));
+}
+
+public static class Budgets
+{
+    // The per-tenant pipeline with a budget no test that isn't about budgets will reach.
+    public static ChatTurnAnalyzers Roomy(IChatClient model, ILoggerFactory loggers) =>
+        new(model, new InMemoryTenantTokenBudget(TimeProvider.System), Limits(new FakeProfiles(), TokenBudgetLimits.MaxTokensPerMinute), loggers);
+
+    public static TenantBudgetLimits Limits(FakeProfiles profiles, int defaultTokensPerMinute = ModelBudgetSettings.StandardTokensPerMinute) =>
+        new(profiles, ModelBudgetSettings.Create(defaultTokensPerMinute));
 }
 
 // Synthetic turns. Phone numbers in the 555-01xx range, email on example.com.

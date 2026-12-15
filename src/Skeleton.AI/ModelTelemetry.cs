@@ -16,10 +16,12 @@ public static class ModelTelemetry
     public const string TokenTypeTag = "gen_ai.token.type";
     public const string ModelTag = "gen_ai.response.model";
     public const string ErrorTypeTag = "error.type";
+    public const string ReasonTag = "skeleton.reason";
 
     public const string TokensMetric = "skeleton.model.tokens";
     public const string CallsMetric = "skeleton.model.calls";
     public const string DurationMetric = "skeleton.model.duration";
+    public const string RejectionsMetric = "skeleton.model.rejections";
 
     internal static readonly ActivitySource Source = new(SourceName);
     internal static readonly Meter Meter = new(SourceName);
@@ -29,6 +31,9 @@ public static class ModelTelemetry
 
     internal static readonly Counter<long> Calls =
         Meter.CreateCounter<long>(CallsMetric, "{call}", "Model calls per tenant and outcome.");
+
+    internal static readonly Counter<long> Rejections =
+        Meter.CreateCounter<long>(RejectionsMetric, "{call}", "Model calls refused before reaching the model, per tenant and reason (budget, unavailable).");
 
     internal static readonly Histogram<double> Duration =
         Meter.CreateHistogram<double>(DurationMetric, "s", "How long model calls take, per tenant.");

@@ -6,13 +6,30 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Skeleton.Api;
 using Skeleton.Api.Chat;
 using Skeleton.Core.Conversation;
 using Skeleton.Infrastructure.Security;
 
 namespace Skeleton.Integration.Tests;
+
+// How a TestApi runs the model. By default a scripted analyzer stands in for the whole model
+// call. With Model set, the real per-tenant pipeline runs (TenantChatClient, the tenant's token
+// budget in Postgres) over that scripted chat client, so capacity can be tested end to end.
+public sealed record TestApiOptions
+{
+    public ScriptedChatClient? Model { get; init; }
+
+    // ModelBudget:DefaultTokensPerMinute for this instance.
+    public int? DefaultTokensPerMinute { get; init; }
+
+    // Where the clock starts. Token budgets are counted per minute of this clock, so tests that
+    // spend them start at their own minute and can't see each other's windows.
+    public DateTimeOffset? Start { get; init; }
+}
 
 // The real API on the suite's Postgres, connected as the app role, with fixed signing keys, a
 // clock the test controls, a scripted model and the security log captured.
@@ -28,9 +45,10 @@ public sealed class TestApi : IDisposable
 
     private readonly WebApplicationFactory<Program> _factory;
 
-    public TestApi(TenantDatabaseFixture db)
+    public TestApi(TenantDatabaseFixture db, TestApiOptions? options = null)
     {
         Db = db;
+        Clock = new TestClock(options?.Start ?? DateTimeOffset.UtcNow);
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
@@ -41,11 +59,21 @@ public sealed class TestApi : IDisposable
             builder.UseSetting("SessionTokens:CurrentKeyId", "key-2");
             builder.UseSetting("SessionTokens:Keys:key-1", Convert.ToBase64String(PreviousKey));
             builder.UseSetting("SessionTokens:Keys:key-2", Convert.ToBase64String(CurrentKey));
+            if (options?.DefaultTokensPerMinute is { } tokens)
+            {
+                builder.UseSetting("ModelBudget:DefaultTokensPerMinute", tokens.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<TimeProvider>(Clock);
                 services.AddSingleton<ITurnAnalyzer>(Analyzer);
                 services.AddSingleton<ILoggerProvider>(Logs);
+                if (options?.Model is { } model)
+                {
+                    services.AddSingleton<IChatClient>(model);
+                    services.AddSingleton<ITurnAnalyzerFactory>(SkeletonServices.BudgetedAnalyzers);
+                }
             });
         });
         Client = _factory.CreateClient();
@@ -57,7 +85,7 @@ public sealed class TestApi : IDisposable
 
     public HttpClient Client { get; }
 
-    public TestClock Clock { get; } = new(DateTimeOffset.UtcNow);
+    public TestClock Clock { get; }
 
     public ScriptedAnalyzer Analyzer { get; } = new();
 
@@ -148,6 +176,36 @@ public sealed class ScriptedAnalyzer : ITurnAnalyzer
     {
         _requests.Enqueue(request);
         return Task.FromResult(_answers.TryDequeue(out var answer) ? answer : new TurnAnalysis(Intent.Unknown, 0, []));
+    }
+}
+
+// The model's side of the real per-tenant pipeline: every call answers with the same small
+// analysis and reports the given usage, and calls are counted. Synthetic data only.
+public sealed class ScriptedChatClient(int tokensPerCall) : IChatClient
+{
+    private int _calls;
+
+    public int Calls => Volatile.Read(ref _calls);
+
+    public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref _calls);
+        return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, """{ "intent": "BookRepair", "confidence": 0.9, "fields": [] }"""))
+        {
+            Usage = new UsageDetails { InputTokenCount = tokensPerCall - 100, OutputTokenCount = 100, TotalTokenCount = tokensPerCall },
+            FinishReason = ChatFinishReason.Stop,
+        });
+    }
+
+    public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("The turn analyzer doesn't stream.");
+
+    public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+    public void Dispose()
+    {
     }
 }
 

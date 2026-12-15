@@ -38,6 +38,24 @@ The identity names are also their Postgres role names. The API's role is an ordi
 | Rows | Postgres row-level security on every tenant-owned table, plus an EF Core query filter |
 | Files | One Blob container per tenant, `tenant-<id>`, created by the app |
 | Secrets | Key Vault secrets named `tenant-<id>--<name>` in the tenant vault |
+| Model capacity | A tokens-per-minute budget per tenant, shared by every API replica through Postgres (`tenant_token_windows`, with row-level security), plus per-replica request limits |
+
+### Model capacity per tenant
+
+Every tenant calls the one model deployment (`SKEL_MODEL_CAPACITY`, 50K tokens a minute by default). Each tenant's calls are held to its own budget, so one busy or abused tenant gets 429s instead of using the deployment up for the others.
+
+| Setting | Where | Default |
+| -- | -- | -- |
+| `ModelBudget__DefaultTokensPerMinute` | API app setting | `15000` (5,000 to 1,000,000) |
+| `modelBudget.tokensPerMinute` | a tenant's settings document (`tenant_settings`) | the default above |
+| `RateLimits__MessagesPerMinutePerSession` | API app setting | `20` |
+| `RateLimits__SessionStartsPerMinutePerIp` | API app setting | `30` |
+
+* A turn reserves about 2,000 to 3,000 tokens and uses about 1,300, so 15,000 is roughly ten turns a minute per tenant. Raise a busy tenant's own budget rather than the default.
+* Keep the sum of the budgets of tenants likely to be busy at once within the deployment's capacity. The budgets stop one tenant from crowding out the others; they don't add capacity.
+* The request limits are per replica, so with 5 replicas a client can get up to 5 times them. They cap bursts; the token budget is the guarantee.
+* If Postgres can't be reached, model calls are refused with a 503 rather than allowed unmetered.
+* In production, put a gateway in front of the model as an outer backstop: Azure API Management's LLM token-limit policy, keyed by the tenant, enforces a token rate before a request reaches the deployment, and survives an application bug. It isn't in this template, because it adds cost and provisioning time a sample doesn't need.
 
 ## Regions
 

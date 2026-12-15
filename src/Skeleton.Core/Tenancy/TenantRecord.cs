@@ -74,8 +74,9 @@ public sealed class TenantRecord
     public WebChatEntry WebChat { get; }
 }
 
-// Everything a conversation needs about its tenant: the record and the tenant's own wording.
-public sealed record TenantProfile(TenantRecord Record, ReplyCatalog Replies);
+// Everything a conversation needs about its tenant: the record, the tenant's own wording, and its
+// model token budget when its settings set one (otherwise the platform default applies).
+public sealed record TenantProfile(TenantRecord Record, ReplyCatalog Replies, int? ModelTokensPerMinute = null);
 
 // The current profile of one tenant, read as that tenant.
 public interface ITenantProfiles

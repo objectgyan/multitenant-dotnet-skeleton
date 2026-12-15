@@ -26,6 +26,10 @@ internal static partial class SecurityEvents
         Message = "Session past its maximum age: tenant {TenantId}, session {SessionId}")]
     public static partial void SessionExpired(ILogger logger, string tenantId, Guid sessionId);
 
+    [LoggerMessage(EventId = 4005, EventName = "RequestRateLimited", Level = LogLevel.Warning,
+        Message = "Chat request over its rate limit: policy {Policy}")]
+    public static partial void RateLimited(ILogger logger, string policy);
+
     // The origin as logged: normalized, or a placeholder when it isn't a valid origin, so a
     // crafted header can't put arbitrary text in the log.
     public static string Loggable(string? origin) =>

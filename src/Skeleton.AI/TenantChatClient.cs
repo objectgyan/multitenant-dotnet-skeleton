@@ -93,10 +93,16 @@ public sealed class TenantChatClient(IChatClient inner, TenantContext tenant) : 
             Count(usage?.OutputTokenCount, "output", model);
         }
 
-        // The exception's type only: messages from the client can quote the request.
+        // The exception's type only: messages from the client can quote the request. A call the
+        // tenant's budget refused never reached the model, so it isn't counted as a failure.
         public void Failed(Exception exception)
         {
-            _outcome = exception is OperationCanceledException ? "cancelled" : "failed";
+            _outcome = exception switch
+            {
+                OperationCanceledException => "cancelled",
+                TenantCapacityException => "rejected",
+                _ => "failed",
+            };
             var type = ModelCallException.TypeOf(exception);
             _activity?.SetTag(ModelTelemetry.ErrorTypeTag, type);
             _activity?.SetStatus(ActivityStatusCode.Error, type);

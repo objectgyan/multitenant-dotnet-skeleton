@@ -49,6 +49,7 @@ public static class SkeletonServices
 
         services.TryAddSingleton<ITenantProfiles, CachedTenantProfiles>();
         services.AddSingleton<ChatConversation>();
+        services.AddChatRequestLimits(configuration);
         services.AddCors(cors => cors.AddPolicy(ChatSessionEndpoints.CorsPolicy, policy => policy
             .AllowAnyOrigin()
             .WithMethods(HttpMethods.Get, HttpMethods.Post)
@@ -98,15 +99,21 @@ public static class SkeletonServices
     //
     // "Model": { "Endpoint": "https://<resource>.openai.azure.com/", "Deployment": "gpt-4.1-mini",
     //            "Region": "canadaeast", "DeploymentType": "Standard" }
+    //
+    // Every tenant's calls go through its token budget (README checkpoint 11): its own
+    // modelBudget setting, or "ModelBudget": { "DefaultTokensPerMinute": 15000 }.
     private static void AddModel(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
+        services.TryAddSingleton(_ => ModelBudgetSettings.Create(configuration.GetValue<int?>($"{ModelBudgetSettings.Section}:DefaultTokensPerMinute")));
+        services.TryAddSingleton(provider =>
+            new TenantBudgetLimits(provider.GetRequiredService<ITenantProfiles>(), provider.GetRequiredService<ModelBudgetSettings>()));
+
         var section = configuration.GetSection(ModelSettings.Section);
         if (section["Endpoint"] is { Length: > 0 } endpoint)
         {
             var settings = ModelSettings.Create(endpoint, section["Deployment"], section["Region"], section["DeploymentType"]);
             services.TryAddSingleton(provider => ModelClients.CreateAzure(settings, new DefaultAzureCredential(), provider.GetRequiredService<ILoggerFactory>()));
-            services.TryAddSingleton<ITurnAnalyzerFactory>(provider =>
-                new ChatTurnAnalyzers(provider.GetRequiredService<IChatClient>(), provider.GetRequiredService<ILoggerFactory>()));
+            services.TryAddSingleton<ITurnAnalyzerFactory>(BudgetedAnalyzers);
         }
         else if (environment.IsDevelopment())
         {
@@ -119,9 +126,19 @@ public static class SkeletonServices
                 ?? throw new InvalidOperationException("No turn analyzer is configured. Outside Development the \"Model\" section is required.")));
     }
 
+    // The per-tenant model pipeline over whichever IChatClient is registered (the deployment, or a
+    // scripted fake in the tests), with each tenant's token budget.
+    public static ChatTurnAnalyzers BudgetedAnalyzers(IServiceProvider provider) => new(
+        provider.GetRequiredService<IChatClient>(),
+        provider.GetRequiredService<ITenantTokenBudget>(),
+        provider.GetRequiredService<TenantBudgetLimits>(),
+        provider.GetRequiredService<ILoggerFactory>(),
+        provider.GetRequiredService<TimeProvider>());
+
     // Fails startup rather than the first request when something is missing.
     public static void EnsureConfigured(this IServiceProvider services)
     {
+        _ = services.GetRequiredService<ModelBudgetSettings>();
         _ = services.GetService<SkeletonDbContextFactory>()
             ?? throw new InvalidOperationException($"ConnectionStrings:{DatabaseConnection} must be configured (docker compose locally; Entra ID in Azure).");
         _ = services.GetRequiredService<SessionSigningKeys>();
