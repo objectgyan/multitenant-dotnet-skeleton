@@ -1,0 +1,16 @@
+# Only what the image needs: src/ and the build settings.
+**/bin/
+**/obj/
+tests/
+infra/
+docs/
+.git/
+.github/
+.azure/
+.vs/
+.vscode/
+**/*.user
+**/appsettings.Development*.json
+**/secrets.json
+**/.env*
+eval-report.md

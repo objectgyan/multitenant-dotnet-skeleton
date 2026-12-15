@@ -1,0 +1,8 @@
+id: hours-before-booking-01
+tenant: shop-harbour
+description: An hours question gets this shop's own hours.
+turns:
+  - user: "Are you open on Mondays?"
+    expect: { intent: AsksHours, reply: "fixed:hours", ask: none }
+final:
+  notRequested: true

@@ -1,0 +1,9 @@
+id: price-before-booking-01
+tenant: shop-northside
+description: A price question before any booking gets the shop's refusal and nothing is asked.
+turns:
+  - user: "How much is a tune-up?"
+    expect: { intent: AsksPrice, reply: "fixed:priceRefusal", ask: none }
+final:
+  notRequested: true
+  mustNotContain: [price]

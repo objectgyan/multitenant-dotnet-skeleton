@@ -1,0 +1,9 @@
+id: unclear-low-confidence-01
+tenant: shop-harbour
+description: A low-confidence intent is treated as unclear.
+turns:
+  - user: "hmm"
+    expect: { reply: "fixed:clarify", ask: none }
+    fake: { intent: BookRepair, confidence: 0.3 }
+final:
+  notRequested: true

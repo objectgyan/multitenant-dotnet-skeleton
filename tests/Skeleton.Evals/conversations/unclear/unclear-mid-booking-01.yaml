@@ -1,0 +1,10 @@
+id: unclear-mid-booking-01
+tenant: shop-northside
+description: An unclear answer mid-booking asks to clarify and repeats the question.
+turns:
+  - user: "I want to book a repair."
+    expect: { intent: BookRepair, ask: bike.type }
+  - user: "asdf"
+    expect: { intent: Unknown, reply: "fixed:clarify", ask: bike.type }
+final:
+  notRequested: true

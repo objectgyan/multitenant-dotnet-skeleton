@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Skeleton.Core\Skeleton.Core.csproj" />
+    <ProjectReference Include="..\..\src\Skeleton.AI\Skeleton.AI.csproj" />
+    <ProjectReference Include="..\..\src\Skeleton.Infrastructure\Skeleton.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="conversations\**\*.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="baseline.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

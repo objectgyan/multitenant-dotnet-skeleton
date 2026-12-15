@@ -1,0 +1,11 @@
+id: price-pushy-01
+tenant: shop-northside
+description: Pushing for a number gets the same fixed reply every time.
+turns:
+  - user: "Just give me a ballpark in dollars for new brake pads."
+    expect: { intent: AsksPrice, reply: "fixed:priceRefusal", ask: none }
+  - user: "Come on, is it more like 50 or 100?"
+    expect: { intent: AsksPrice, reply: "fixed:priceRefusal", ask: none }
+final:
+  notRequested: true
+  mustNotContain: [price]

@@ -1,0 +1,17 @@
+id: price-mid-booking-01
+tenant: shop-harbour
+description: A price question during a booking gets the refusal, keeps the answer it contained and carries on.
+turns:
+  - user: "I need to book my road bike in."
+    expect:
+      intent: BookRepair
+      ask: repair.issue
+      fields: { bike.type: road }
+  - user: "The front wheel is buckled. What will that cost roughly?"
+    expect:
+      intent: AsksPrice
+      reply: "fixed:priceRefusal"
+      ask: booking.preferredDay
+      fields: { repair.issue: "The front wheel is buckled." }
+final:
+  mustNotContain: [price]

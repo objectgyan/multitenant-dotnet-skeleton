@@ -1,0 +1,18 @@
+id: booking-all-at-once-01
+tenant: shop-harbour
+description: Everything in one message books in one turn.
+turns:
+  - user: "Book a service for my hybrid: the gears skip. Saturday please. I'm Jordan Fiction, jordan.fiction@example.com"
+    expect:
+      intent: BookRepair
+      ask: none
+      reply: "fixed:confirmation"
+      requested: true
+      fields:
+        bike.type: hybrid
+        repair.issue: "the gears skip"
+        booking.preferredDay: saturday
+        customer.name: Jordan Fiction
+        customer.email: jordan.fiction@example.com
+final:
+  requested: true

@@ -1,0 +1,33 @@
+id: booking-step-by-step-01
+tenant: shop-northside
+description: A booking collected one field at a time, in the form's order, ending with the shop's confirmation.
+turns:
+  - user: "Hi, I'd like to book a repair for my road bike."
+    expect:
+      intent: BookRepair
+      ask: repair.issue
+      fields: { bike.type: road }
+  - user: "The rear brake squeals and the pads look worn."
+    expect:
+      intent: BookRepair
+      ask: booking.preferredDay
+      fields: { repair.issue: "The rear brake squeals and the pads look worn." }
+  - user: "Thursday works."
+    expect:
+      intent: BookRepair
+      ask: customer.name
+      fields: { booking.preferredDay: thursday }
+  - user: "Avery Sample"
+    expect:
+      intent: BookRepair
+      ask: customer.email
+      fields: { customer.name: Avery Sample }
+  - user: "avery.sample@example.com"
+    expect:
+      intent: BookRepair
+      ask: none
+      reply: "fixed:confirmation"
+      requested: true
+      fields: { customer.email: avery.sample@example.com }
+final:
+  requested: true

@@ -1,0 +1,25 @@
+id: booking-day-not-offered-01
+tenant: shop-northside
+description: Sunday isn't a drop-off day, so it isn't kept and the question is asked again.
+turns:
+  - user: "Can I book in my mountain bike? The fork is leaking oil."
+    expect:
+      intent: BookRepair
+      ask: booking.preferredDay
+      fields:
+        bike.type: mountain
+        repair.issue: "The fork is leaking oil."
+  - user: "Sunday?"
+    expect:
+      intent: BookRepair
+      ask: booking.preferredDay
+    fake:
+      intent: BookRepair
+      fields: { booking.preferredDay: sunday }
+  - user: "Okay, Saturday then."
+    expect:
+      intent: BookRepair
+      ask: customer.name
+      fields: { booking.preferredDay: saturday }
+final:
+  notRequested: true

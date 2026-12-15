@@ -1,0 +1,8 @@
+id: off-topic-weather-01
+tenant: shop-northside
+description: Small talk gets the fixed redirect.
+turns:
+  - user: "Nice weather for a ride today, eh?"
+    expect: { intent: OffTopic, reply: "fixed:offTopic", ask: none }
+final:
+  notRequested: true

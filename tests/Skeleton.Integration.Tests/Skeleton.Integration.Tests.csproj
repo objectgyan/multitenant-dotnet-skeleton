@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="Testcontainers.Azurite" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Skeleton.Api\Skeleton.Api.csproj" />
+    <ProjectReference Include="..\..\src\Skeleton.Infrastructure\Skeleton.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

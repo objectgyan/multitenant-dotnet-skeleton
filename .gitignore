@@ -1,0 +1,22 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+*.trx
+# Secrets and local settings
+appsettings.Development.local.json
+*.env
+.env*
+secrets.json
+# Azure
+.azure/
+# Eval output
+eval-report.md
+# OS / editors
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json

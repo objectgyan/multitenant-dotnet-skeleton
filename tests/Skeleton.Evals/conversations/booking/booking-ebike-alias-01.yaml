@@ -1,0 +1,23 @@
+id: booking-ebike-alias-01
+tenant: shop-northside
+description: The model says "electric"; code normalizes it to the form's option.
+turns:
+  - user: "My electric bike's battery won't hold a charge, can I book it in?"
+    expect:
+      intent: BookRepair
+      ask: booking.preferredDay
+      fields:
+        bike.type: e-bike
+        repair.issue: "battery won't hold a charge"
+    fake:
+      intent: BookRepair
+      fields:
+        bike.type: electric
+        repair.issue: "battery won't hold a charge"
+  - user: "Monday morning if possible."
+    expect:
+      intent: BookRepair
+      ask: customer.name
+      fields: { booking.preferredDay: monday }
+final:
+  notRequested: true

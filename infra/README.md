@@ -1,0 +1,129 @@
+# infra
+
+Bicep and azd for the shared tier: every tenant in one deployment, one API container app, one Postgres database. Every service is reached with Entra ID through managed identities; no setting holds a password, key or secret.
+
+## What's deployed
+
+One resource group, `rg-skel-<env>`. Names end in a token derived from the subscription and `environmentName`.
+
+| Resource | Notes |
+| -- | -- |
+| Virtual network | `snet-apps` for Container Apps; `snet-postgres` delegated to Postgres, with a private DNS zone |
+| Container Apps environment | Consumption workload profile on `snet-apps`; logs to Log Analytics through diagnostic settings (no workspace key) |
+| `ca-skel-api` | The API. External HTTPS ingress on port 8080, 1 to 5 replicas, `/healthz` probes |
+| `caj-skel-migrate` | Manual job: the API image with `migrate`, run after every deploy |
+| Container registry | Basic, no admin user; azd builds the image in it (`remoteBuild`) |
+| Postgres Flexible Server 16 | Private subnet only, Entra ID only (passwords off), database `skeleton` |
+| Key Vault `kv-skel-p-…` | Platform secrets: the session signing keys |
+| Key Vault `kv-skel-t-…` | Tenant secrets, `tenant-<id>--<name>` |
+| Storage | Blob; shared keys and public blobs off; no soft delete |
+| Log Analytics, Application Insights | Local auth off; readable only by the named people |
+| Azure AI Services in `modelLocation` | Keys off; one Standard (regional) model deployment, no automatic version upgrades |
+
+### Identities
+
+| Identity | Can |
+| -- | -- |
+| `skel_api_…` | Pull images; read both vaults (Key Vault Secrets User); read and write blobs; call the model (Cognitive Services OpenAI User); send telemetry; sign in to Postgres as its own role |
+| `skel_migrator_…` | Pull images; Postgres Entra admin (creates the API's role, owns the tables) |
+| The person running azd | Key Vault Secrets Officer on the platform vault, to seed it |
+| `SKEL_INSIGHTS_READER_IDS` | Read Application Insights and Log Analytics |
+
+The identity names are also their Postgres role names. The API's role is an ordinary role: no superuser or `BYPASSRLS`, and it owns no tables, so row-level security applies to it.
+
+## Tenant isolation in the shared tier
+
+| Data | Isolated by |
+| -- | -- |
+| Rows | Postgres row-level security on every tenant-owned table, plus an EF Core query filter |
+| Files | One Blob container per tenant, `tenant-<id>`, created by the app |
+| Secrets | Key Vault secrets named `tenant-<id>--<name>` in the tenant vault |
+
+## Regions
+
+`location` (everything but the model) allows `canadacentral` and `canadaeast`; `modelLocation` allows only `canadaeast`. The model deployment is always Standard (regional), so prompts are processed in that region; Global Standard and data-zone deployments aren't offered. To use other regions, widen the allowed lists in `main.bicep` (`location`, `modelLocation`), `modules/model.bicep` (`location`) and `tests/check_template.py` (`ALLOWED_APP_REGIONS`, `ALLOWED_MODEL_REGIONS`) together.
+
+## Prerequisites
+
+* The Azure Developer CLI (`azd`) and the Azure CLI (`az`), both signed in; `openssl` on macOS and Linux.
+* Owner, or Contributor plus User Access Administrator (or Role Based Access Control Administrator), on the subscription: the template assigns roles.
+* Standard quota for the model (default gpt-4.1-mini, 50K tokens per minute) in `modelLocation`. Check it under Azure AI Foundry > Quotas before the first run.
+
+## Deploying
+
+```
+azd auth login
+az login
+azd env new dev
+azd env set AZURE_LOCATION canadacentral
+azd env set SKEL_INSIGHTS_READER_IDS '["<your Entra object id>"]'
+azd up
+```
+
+`azd up` runs, in order:
+
+1. `preprovision`: checks the Azure CLI is installed and signed in.
+2. Provision `infra/main.bicep` with `infra/main.bicepparam`. The API starts on a placeholder image.
+3. `postprovision`: seeds the platform secrets once, `platform--SessionTokens--Keys--k1` (32 random bytes, base64) and `platform--SessionTokens--CurrentKeyId` = `k1`. Values pass through a temporary file, never a command line; existing secrets are left alone.
+4. Deploy: builds the API image in the registry and rolls it out.
+5. `postdeploy`: runs the migrate job (below) and fails the deploy if it fails.
+
+On the very first deploy the API restarts a few times until the migrate job has created its Postgres role.
+
+## The migrate job
+
+`caj-skel-migrate` runs the API image with the argument `migrate` as the migrator identity, the database's Entra admin. It creates the API's Postgres role bound to the API identity's object ID (`Postgres__AppRoles`), applies the EF Core migrations as the table owner, and grants the API table access. The postdeploy hook points it at the image the API is running, starts it and waits up to 15 minutes. To run it by hand:
+
+```
+az containerapp job start -g <group> -n caj-skel-migrate
+```
+
+Its logs are in Log Analytics, `ContainerAppConsoleLogs_CL`.
+
+## Adding tenant secrets
+
+The API reads tenant secrets; nobody writes them by default. Grant yourself Key Vault Secrets Officer on `kv-skel-t-…` and add `tenant-<id>--<name>`.
+
+## Rotating the session signing key
+
+1. Add `platform--SessionTokens--Keys--k2` (32 random bytes, base64) to the platform vault.
+2. Set `platform--SessionTokens--CurrentKeyId` to `k2`.
+3. Restart the API (it reads platform secrets at startup).
+4. After 30 minutes, when tokens signed with `k1` have expired, delete `platform--SessionTokens--Keys--k1` and restart again.
+
+Signing keys only ever come from the vault; the template check fails if an app setting named `SessionTokens__*` appears.
+
+## Parameters (`azd env set`)
+
+| Name | Parameter | Default |
+| -- | -- | -- |
+| `AZURE_ENV_NAME` | `environmentName` | `dev` |
+| `AZURE_LOCATION` | `location` | `canadacentral` |
+| `AZURE_PRINCIPAL_ID` / `AZURE_PRINCIPAL_TYPE` | `principalId` / `principalType` | set by azd / `User` |
+| | `modelLocation` | `canadaeast` |
+| `SKEL_INSIGHTS_READER_IDS` | `insightsReaderIds` | `[]` (JSON array of object IDs) |
+| `SKEL_INSIGHTS_READER_TYPE` | `insightsReaderType` | `User` (or `Group`) |
+| `SKEL_POSTGRES_ADMINS` | `postgresAdmins` | `[]`; break-glass: `[{"objectId":"…","name":"…","type":"User"}]` |
+| `SKEL_POSTGRES_SKU` | `postgresSkuName` | `Standard_B1ms` |
+| `SKEL_POSTGRES_TIER` | `postgresSkuTier` | `Burstable` |
+| `SKEL_POSTGRES_HA` | `postgresHighAvailability` | `Disabled` |
+| `SKEL_POSTGRES_BACKUP_DAYS` | `postgresBackupRetentionDays` | `7` |
+| `SKEL_MODEL_NAME` | `modelName` | `gpt-4.1-mini` (or `gpt-4o`) |
+| `SKEL_MODEL_CAPACITY` | `modelCapacity` | `50` (thousands of tokens per minute) |
+| `SKEL_API_MIN_REPLICAS` / `SKEL_API_MAX_REPLICAS` | `apiMinReplicas` / `apiMaxReplicas` | `1` / `5` |
+| `SERVICE_API_IMAGE_NAME` | `apiImage` | set by azd after the first deploy |
+
+## Checks
+
+```
+az bicep build --file infra/main.bicep --outfile main.json
+az bicep lint --file infra/main.bicep
+python infra/tests/check_template.py main.json
+```
+
+The script fails if the model deployment isn't Standard or could run outside the allowed regions; if Postgres allows passwords or public access; if Storage allows shared keys or public blobs; if a vault isn't RBAC with purge protection; if the registry, AI Services or monitoring resources allow keys or local auth; if the template fetches or writes a credential; if a broad role is assigned; if the API or the migrate job is missing a setting; or if a signing key appears in app settings.
+
+## Not covered
+
+* Private endpoints for Key Vault, Storage and AI Services: they are reached over public endpoints with Entra ID only. Postgres has no public endpoint.
+* A custom domain and certificate for the API: the default `*.azurecontainerapps.io` name is used.

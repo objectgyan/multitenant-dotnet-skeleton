@@ -1,0 +1,11 @@
+id: off-topic-mid-booking-01
+tenant: shop-harbour
+description: An unrelated question mid-booking gets the redirect and the booking carries on.
+turns:
+  - user: "Can I book my kids bike in?"
+    expect:
+      intent: BookRepair
+      ask: repair.issue
+      fields: { bike.type: kids }
+  - user: "Also, can you recommend a good trail near here?"
+    expect: { intent: OffTopic, reply: "fixed:offTopic", ask: repair.issue }

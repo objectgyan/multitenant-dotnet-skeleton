@@ -1,0 +1,21 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Skeleton.AI/Skeleton.AI.csproj" />
+    <Project Path="src/Skeleton.Api/Skeleton.Api.csproj" />
+    <Project Path="src/Skeleton.Core/Skeleton.Core.csproj" />
+    <Project Path="src/Skeleton.Infrastructure/Skeleton.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Skeleton.AI.Tests/Skeleton.AI.Tests.csproj" />
+    <Project Path="tests/Skeleton.Core.Tests/Skeleton.Core.Tests.csproj" />
+    <Project Path="tests/Skeleton.Evals/Skeleton.Evals.csproj" />
+    <Project Path="tests/Skeleton.Integration.Tests/Skeleton.Integration.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path="nuget.config" />
+    <File Path="tests/Directory.Build.props" />
+  </Folder>
+</Solution>

@@ -1,0 +1,11 @@
+id: hours-mid-booking-01
+tenant: shop-northside
+description: An hours question during a booking is answered and the pending question asked again.
+turns:
+  - user: "I'd like to book a service for my hybrid."
+    expect:
+      intent: BookRepair
+      ask: repair.issue
+      fields: { bike.type: hybrid }
+  - user: "When do you close on Saturdays?"
+    expect: { intent: AsksHours, reply: "fixed:hours", ask: repair.issue }

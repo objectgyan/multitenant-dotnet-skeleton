@@ -1,0 +1,2 @@
+# Shell scripts run on Linux (azd hooks, CI): keep LF whatever the checkout's settings.
+*.sh text eol=lf

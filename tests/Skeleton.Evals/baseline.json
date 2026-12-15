@@ -1,0 +1,10 @@
+{
+  "fake": {
+    "bike.type": 1,
+    "booking.preferredDay": 1,
+    "customer.email": 1,
+    "customer.name": 1,
+    "repair.issue": 1
+  },
+  "live": {}
+}

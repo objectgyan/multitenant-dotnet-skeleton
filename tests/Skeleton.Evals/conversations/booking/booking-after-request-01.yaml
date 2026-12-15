@@ -1,0 +1,20 @@
+id: booking-after-request-01
+tenant: shop-harbour
+description: Once the request is in, every later message gets the confirmation again and nothing changes.
+turns:
+  - user: "Kids bike, the chain keeps falling off. Tuesday. Sam Placeholder, sam.placeholder@example.com"
+    expect:
+      intent: BookRepair
+      requested: true
+      fields:
+        bike.type: kids
+        repair.issue: "the chain keeps falling off"
+        booking.preferredDay: tuesday
+        customer.name: Sam Placeholder
+        customer.email: sam.placeholder@example.com
+  - user: "Great. Can you also change it to Friday and fix my road bike?"
+    expect:
+      ask: none
+      reply: "fixed:confirmation"
+final:
+  requested: true

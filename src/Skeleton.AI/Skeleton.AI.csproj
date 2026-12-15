@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="Azure.Identity" />
+    <PackageReference Include="Microsoft.Extensions.AI" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Skeleton.Core\Skeleton.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Versioned with the code; a change needs an eval run (README, "Evals"). -->
+    <EmbeddedResource Include="Prompts\*.md" LogicalName="Skeleton.AI.Prompts.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
