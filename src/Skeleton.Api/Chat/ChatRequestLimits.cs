@@ -29,7 +29,7 @@ public static class ChatRequestLimits
         return services.AddRateLimiter(options =>
         {
             options.AddPolicy(MessagesPolicy, http =>
-                RateLimitPartition.GetFixedWindowLimiter(http.GetRouteValue("sessionId")?.ToString() ?? "", _ => PerMinute(messages)));
+                RateLimitPartition.GetFixedWindowLimiter(SessionKey(http), _ => PerMinute(messages)));
             options.AddPolicy(StartsPolicy, http =>
                 RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => PerMinute(starts)));
 
@@ -44,6 +44,11 @@ public static class ChatRequestLimits
             };
         });
     }
+
+    // The session as a GUID in one canonical form: the route accepts any GUID format or case, and
+    // each spelling of the same session must count against the same limit.
+    private static string SessionKey(HttpContext http) =>
+        Guid.TryParse(http.GetRouteValue("sessionId")?.ToString(), out var session) ? session.ToString("N") : "invalid";
 
     private static FixedWindowRateLimiterOptions PerMinute(int permits) => new()
     {

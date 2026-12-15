@@ -80,8 +80,10 @@ public sealed class PostgresTenantTokenBudget(SkeletonDbContextFactory factory, 
             Add(command, "carry", SlidingTokenWindow.CarryFactor(now));
             reserved = await command.ExecuteScalarAsync(cancellationToken);
         }
-        catch (Exception exception) when (exception is DbException or InvalidOperationException or TimeoutException && !cancellationToken.IsCancellationRequested)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
+            // Whatever went wrong, the budget wasn't counted, so the call doesn't happen. Nothing
+            // from the original error is kept: it could quote the statement.
             throw new TenantBudgetUnavailableException();
         }
 

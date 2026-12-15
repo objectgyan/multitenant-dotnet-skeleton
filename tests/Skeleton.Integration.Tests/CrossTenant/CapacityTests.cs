@@ -146,7 +146,8 @@ public sealed class CapacityTests(TenantDatabaseFixture db)
             (await api.SendAsync(busy.SessionId, busy.Token, "hello")).Status.ShouldBe(HttpStatusCode.OK);
         }
 
-        using var limited = await SendAsync(api, busy, "hello");
+        // The same session written another way (uppercase, braces) is still the same session.
+        using var limited = await SendAsync(api, busy, "hello", sessionPath: busy.SessionId.ToString("B").ToUpperInvariant());
         limited.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
         limited.Headers.RetryAfter.ShouldNotBeNull();
         (await limited.Content.ReadAsStringAsync(Ct)).ShouldContain("Too many requests");
@@ -175,9 +176,15 @@ public sealed class CapacityTests(TenantDatabaseFixture db)
     private static DateTimeOffset Minute(int test) => new DateTimeOffset(2031, 3, 1, 12, 0, 5, TimeSpan.Zero).AddHours(test);
 
     private static async Task<HttpResponseMessage> SendAsync(
-        TestApi api, StartSessionResponse session, string text, object? body = null, string query = "", (string Name, string Value)[]? headers = null)
+        TestApi api,
+        StartSessionResponse session,
+        string text,
+        object? body = null,
+        string query = "",
+        (string Name, string Value)[]? headers = null,
+        string? sessionPath = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/chat/sessions/{session.SessionId:D}/messages{query}")
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/chat/sessions/{sessionPath ?? session.SessionId.ToString("D")}/messages{query}")
         {
             Content = JsonContent.Create(body ?? new { text }),
         };
