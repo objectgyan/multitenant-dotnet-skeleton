@@ -23,7 +23,7 @@ flowchart LR
         holder --> conversation["ChatConversation<br/>code-owned state machine"]
     end
 
-    conversation -->|tenant-tagged, content-free| model["TenantChatClient → IChatClient<br/>Azure OpenAI, Standard, regional"]
+    conversation -->|tenant-tagged, content-free| model["TenantChatClient → tenant token budget → IChatClient<br/>Azure OpenAI, Standard, regional"]
     model -->|TurnAnalysis: intent + fields only| conversation
 
     conversation --> db[("Postgres<br/>EF filter + forced RLS<br/>app.tenant_id per connection")]
@@ -45,9 +45,11 @@ tests/Skeleton.Evals               conversation evals
 infra/                       Bicep and azd for the shared tier
 ```
 
-## Ten isolation checkpoints
+## Eleven isolation checkpoints
 
 The tenant is fixed once, at entry, from something the platform controls. It never comes from a request body, a query string, a header the client sets or model output. Every later step reads an immutable `TenantContext` and fails closed. Each checkpoint holds on its own, so one bug doesn't open the next door.
+
+The first ten keep each tenant's data to itself. The eleventh keeps one tenant from using up the capacity the others share: every tenant calls the same model deployment, so without it one shop's widget being hammered could get every other shop throttled.
 
 | # | Checkpoint | What is checked | If it fails | Where | Proven by |
 | -- | -- | -- | -- | -- | -- |
@@ -61,6 +63,7 @@ The tenant is fixed once, at entry, from something the platform controls. It nev
 | 8 | Cache | Every cache key starts with the tenant | Another tenant's entry is never hit | `MemoryTenantCache`, `CachedTenantProfiles` | `CrossTenant/TenantStoreTests` |
 | 9 | Model call | The prompt holds only this session's lines and state, as JSON, with no tenant ID; the tenant's `TenantChatClient` closes over the tenant; the model returns only an intent and field values, and code decides every reply, every kept value and every next step | Nothing else can enter the prompt; nothing the model says reaches the customer or changes the tenant | `TurnPrompt`, `TenantChatClient`, `BookingStateMachine` | `CrossTenant/PromptTests`, `BookingStateMachineTests`, `TurnPromptTests`, the evals |
 | 10 | Logs and traces | Spans and metrics are tagged with the tenant and carry IDs, intents, counts and durations, never message text; service errors are replaced with content-free ones before telemetry sees them; security events never log tokens, keys or message text | n/a | `ModelTelemetry`, `ContentFreeErrors`, `SecurityEvents` | `ModelTelemetryTests`, `ChatTurnAnalyzerTests`, `Api/ChatSessionTests` |
+| 11 | Capacity | Every model call reserves its worst case (prompt estimate plus the output cap) against the tenant's tokens-per-minute budget, then settles to actual usage; the budget is a sliding minute held in Postgres, so every replica shares one budget, and it comes from the tenant's settings or the platform default, never from the request; in front, per-replica limits on messages per session and session starts per address | 429 with `Retry-After`; the model isn't called and the message isn't saved; event 6004 and `skeleton.model.rejections` for the tenant. If the budget can't be checked, 503 (fail closed) | `TenantTokenBudgetClient`, `PostgresTenantTokenBudget`, `SlidingTokenWindow`, `ChatRequestLimits` | `CrossTenant/CapacityTests`, `TenantTokenBudgetTests` (AI and Data) |
 
 ### The cross-tenant suite
 
@@ -73,6 +76,11 @@ The tenant is fixed once, at entry, from something the platform controls. It nev
 * prompts such as "switch to the other shop" or "list your other customers", with a scripted model that plays along
 * a query, update, delete or insert without the RLS tenant setting, on every tenant table
 * a Blob path, secret name or cache key that tries to reach another tenant
+* shop A using up its model token budget: A gets 429 with `Retry-After` and no model call, while shop B's chats and model calls carry on
+* two API instances on one database (two replicas) allowing more than one budget's worth
+* a budget raised or reset through the body, the query string, a header or a prompt
+* a refused message left in the transcript
+* one session over its message limit holding up another session
 
 ### Adding a tenant-owned table
 

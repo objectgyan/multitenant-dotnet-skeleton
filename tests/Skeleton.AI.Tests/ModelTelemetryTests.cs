@@ -19,7 +19,7 @@ public sealed class ModelTelemetryTests
         using var capture = new TelemetryCapture();
         var model = new FakeChatClient();
         model.Returns(Json).Returns(Json).Returns(Json);
-        var analyzers = new ChatTurnAnalyzers(ModelClients.WithTelemetry(model), new CollectingLoggerFactory());
+        var analyzers = Budgets.Roomy(ModelClients.WithTelemetry(model), new CollectingLoggerFactory());
 
         await analyzers.For(Northside).AnalyzeAsync(Turns.Opening("Book a repair please"), Ct);
         await analyzers.For(Northside).AnalyzeAsync(Turns.Opening("For my road bike"), Ct);
@@ -48,7 +48,7 @@ public sealed class ModelTelemetryTests
         using var capture = new TelemetryCapture();
         var model = new FakeChatClient();
         model.Throws(new InvalidOperationException($"upstream echoed: {Marker}"));
-        var analyzers = new ChatTurnAnalyzers(ModelClients.WithTelemetry(model), new CollectingLoggerFactory());
+        var analyzers = Budgets.Roomy(ModelClients.WithTelemetry(model), new CollectingLoggerFactory());
 
         await analyzers.For(Northside).AnalyzeAsync(Turns.Opening(Marker), Ct);
 
@@ -73,7 +73,7 @@ public sealed class ModelTelemetryTests
             var model = new FakeChatClient();
             model.Returns($$"""{ "intent": "BookRepair", "confidence": 0.9, "fields": [ { "path": "customer.name", "value": "{{Marker}}", "confidence": 0.9 } ] }""");
             var logs = new CollectingLoggerFactory();
-            var analyzers = new ChatTurnAnalyzers(ModelClients.WithTelemetry(model, logs), logs);
+            var analyzers = Budgets.Roomy(ModelClients.WithTelemetry(model, logs), logs);
 
             await analyzers.For(Northside).AnalyzeAsync(Turns.Opening($"Hi, I'm {Marker}"), Ct);
 

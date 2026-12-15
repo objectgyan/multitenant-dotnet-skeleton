@@ -10,7 +10,9 @@ namespace Skeleton.AI;
 // TurnAnalysisOutput JSON schema. The model only classifies and extracts; code decides what
 // happens next. A call that fails, or returns something that can't be read, counts as an
 // unclear turn rather than breaking the conversation, and is logged and counted so an outage
-// shows up. Logs carry the tenant, intent, counts and error types, never content.
+// shows up. A call the tenant's budget refused is different: the customer's message wasn't
+// read at all, so it goes up to the endpoint (429) instead of being answered as unclear. Logs
+// carry the tenant, intent, counts and error types, never content.
 public sealed partial class ChatTurnAnalyzer : ITurnAnalyzer
 {
     // Enough for a message that fills every field at once; bounds the cost of a bad turn.
@@ -44,7 +46,7 @@ public sealed partial class ChatTurnAnalyzer : ITurnAnalyzer
             response = await _model.GetResponseAsync<TurnAnalysisOutput>(
                 messages, ModelJson.Default.Options, Options(), useJsonSchemaResponseFormat: true, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested && exception is not TenantCapacityException)
         {
             ModelCallFailed(_logger, _tenant.TenantId.Value, ModelCallException.TypeOf(exception), ModelCallException.StatusOf(exception));
             return TurnAnalysisOutput.Unusable;
@@ -75,10 +77,15 @@ public sealed partial class ChatTurnAnalyzer : ITurnAnalyzer
     private static partial void ModelOutputUnusable(ILogger logger, string tenantId, string finishReason);
 }
 
-// One analyzer per tenant over the shared model pipeline. The tenant's layer (TenantChatClient)
-// goes outermost, so the tenant is fixed before anything else runs.
-public sealed class ChatTurnAnalyzers(IChatClient model, ILoggerFactory loggers) : ITurnAnalyzerFactory
+// One analyzer per tenant over the shared model pipeline. The tenant's layers go on top, so the
+// tenant is fixed before anything else runs: TenantChatClient (span and usage), then the
+// tenant's token budget, then the shared pipeline.
+public sealed class ChatTurnAnalyzers(
+    IChatClient model, ITenantTokenBudget budget, TenantBudgetLimits limits, ILoggerFactory loggers, TimeProvider? clock = null) : ITurnAnalyzerFactory
 {
-    public ITurnAnalyzer For(TenantContext tenant) =>
-        new ChatTurnAnalyzer(new TenantChatClient(model, tenant), tenant, loggers.CreateLogger<ChatTurnAnalyzer>());
+    public ITurnAnalyzer For(TenantContext tenant)
+    {
+        var budgeted = new TenantTokenBudgetClient(model, tenant, budget, limits, clock ?? TimeProvider.System, loggers.CreateLogger<TenantTokenBudgetClient>());
+        return new ChatTurnAnalyzer(new TenantChatClient(budgeted, tenant), tenant, loggers.CreateLogger<ChatTurnAnalyzer>());
+    }
 }

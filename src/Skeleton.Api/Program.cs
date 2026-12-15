@@ -42,6 +42,9 @@ if (app.Configuration.GetValue<bool>("ForwardedHeaders:Enabled"))
     app.UseForwardedHeaders();
 }
 
+// After forwarded headers, so the per-address limit sees the client's address, not the proxy's.
+app.UseRateLimiter();
+
 app.UseCors();
 app.MapHealthChecks("/healthz");
 app.MapChatSessions();

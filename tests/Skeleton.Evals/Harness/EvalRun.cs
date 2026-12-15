@@ -4,6 +4,8 @@ using System.Text.Json;
 using Azure.Identity;
 using Skeleton.AI;
 using Skeleton.Core.Conversation;
+using Skeleton.Core.Tenancy;
+using Skeleton.Infrastructure.Tenancy;
 using Microsoft.Extensions.Logging.Abstractions;
 
 [assembly: AssemblyFixture(typeof(Skeleton.Evals.Harness.EvalRun))]
@@ -90,6 +92,13 @@ public sealed class EvalRun : IAsyncDisposable
     }
 }
 
+// The two fictional shops' profiles, for the live pipeline's token budget.
+internal sealed class DevelopmentProfiles : ITenantProfiles
+{
+    public Task<TenantProfile?> FindAsync(TenantContext tenant, CancellationToken cancellationToken) =>
+        Task.FromResult(DevelopmentTenants.All.FirstOrDefault(settings => settings.TenantId == tenant.TenantId.Value)?.ToProfile());
+}
+
 public static class EvalAnalyzers
 {
     public const string Settings = "Model__Endpoint, Model__Deployment, Model__Region and Model__DeploymentType";
@@ -99,7 +108,11 @@ public static class EvalAnalyzers
     // variables, through the same pipeline (ChatTurnAnalyzers), signed in with az login.
     public static ITurnAnalyzerFactory? Create(EvalMode mode) =>
         mode == EvalMode.Live && LiveSettings() is { } settings
-            ? new ChatTurnAnalyzers(ModelClients.CreateAzure(settings, new DefaultAzureCredential()), NullLoggerFactory.Instance)
+            ? new ChatTurnAnalyzers(
+                ModelClients.CreateAzure(settings, new DefaultAzureCredential()),
+                new InMemoryTenantTokenBudget(TimeProvider.System),
+                new TenantBudgetLimits(new DevelopmentProfiles(), ModelBudgetSettings.Create(TokenBudgetLimits.MaxTokensPerMinute)),
+                NullLoggerFactory.Instance)
             : null;
 
     // For the report: which deployment and prompt produced the results.

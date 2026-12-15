@@ -11,8 +11,13 @@ namespace Skeleton.Infrastructure.Data;
 //   "tenantId": "shop-northside",
 //   "displayName": "Northside Cycles",
 //   "webChat": { "publicKey": "pk_test_...", "allowedOrigins": ["https://www.northside.example.com"] },
-//   "replies": { "greeting": "...", "disclosure": "...", "priceRefusal": "...", ... }
+//   "replies": { "greeting": "...", "disclosure": "...", "priceRefusal": "...", ... },
+//   "modelBudget": { "tokensPerMinute": 15000 }
 // }
+//
+// modelBudget is optional: without it the platform default (ModelBudget:DefaultTokensPerMinute)
+// applies. It's the tenant's own share of the shared model deployment, set by the platform when
+// the tenant is set up; nothing a customer sends can change it.
 public sealed class TenantSettingsDocument
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -29,6 +34,8 @@ public sealed class TenantSettingsDocument
 
     public Dictionary<string, string> Replies { get; set; } = [];
 
+    public ModelBudgetSettings? ModelBudget { get; set; }
+
     public static TenantSettingsDocument Parse(string json) =>
         JsonSerializer.Deserialize<TenantSettingsDocument>(json, Json) ?? throw new JsonException("The tenant settings are empty.");
 
@@ -41,6 +48,7 @@ public sealed class TenantSettingsDocument
             DisplayName = DisplayName,
             WebChat = WebChat,
             Replies = Replies.OrderBy(reply => reply.Key, StringComparer.Ordinal).ToDictionary(),
+            ModelBudget = ModelBudget,
         },
         Json);
 
@@ -51,7 +59,18 @@ public sealed class TenantSettingsDocument
             Core.Tenancy.TenantId.Parse(TenantId),
             DisplayName,
             new WebChatEntry(WebChat.PublicKey, WebChat.AllowedOrigins));
-        return new TenantProfile(record, ReplyCatalog.Create(Replies));
+        if (ModelBudget is { TokensPerMinute: var tokens } && !TokenBudgetLimits.IsValid(tokens))
+        {
+            throw new ArgumentException(
+                $"modelBudget.tokensPerMinute must be {TokenBudgetLimits.MinTokensPerMinute:N0} to {TokenBudgetLimits.MaxTokensPerMinute:N0}.");
+        }
+
+        return new TenantProfile(record, ReplyCatalog.Create(Replies), ModelBudget?.TokensPerMinute);
+    }
+
+    public sealed class ModelBudgetSettings
+    {
+        public int TokensPerMinute { get; set; }
     }
 
     public sealed class WebChatSettings

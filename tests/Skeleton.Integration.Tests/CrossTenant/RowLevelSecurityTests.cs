@@ -26,6 +26,10 @@ public sealed class RowLevelSecurityTests(TenantDatabaseFixture db) : IAsyncLife
     {
         var session = await _api.StartAsync(TestApi.Northside);
         (await _api.SendAsync(session.SessionId, session.Token, "I'd like to book a repair")).Status.ShouldBe(HttpStatusCode.OK);
+
+        // The scripted analyzer doesn't call the model, so the token budget gets its row directly: one
+        // token, against no practical limit, since every test in this class writes one.
+        await new PostgresTenantTokenBudget(db.Factory, TimeProvider.System).ReserveAsync(TenantDatabaseFixture.Northside, 1, int.MaxValue, Ct);
     }
 
     public ValueTask DisposeAsync()

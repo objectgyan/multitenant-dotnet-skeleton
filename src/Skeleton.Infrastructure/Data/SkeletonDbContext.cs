@@ -105,6 +105,8 @@ public sealed class SkeletonDbContext : DbContext
 
     public DbSet<ChatTurnRow> Turns => Set<ChatTurnRow>();
 
+    public DbSet<TokenWindowRow> TokenWindows => Set<TokenWindowRow>();
+
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         StampTenant();
@@ -164,6 +166,15 @@ public sealed class SkeletonDbContext : DbContext
             entity.Property(row => row.At).HasColumnName("at");
             entity.HasOne<ChatSessionRow>().WithMany().HasForeignKey(row => row.SessionId).OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(row => row.TenantId);
+        });
+
+        modelBuilder.Entity<TokenWindowRow>(entity =>
+        {
+            entity.ToTable("tenant_token_windows");
+            entity.HasKey(row => new { row.TenantId, row.WindowStart });
+            entity.Property(row => row.TenantId).HasColumnName("tenant_id").HasMaxLength(63);
+            entity.Property(row => row.WindowStart).HasColumnName("window_start");
+            entity.Property(row => row.Tokens).HasColumnName("tokens");
         });
 
         // Every tenant-owned entity, now and later, gets the tenant filter.

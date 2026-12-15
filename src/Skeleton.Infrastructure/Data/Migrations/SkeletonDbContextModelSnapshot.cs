@@ -149,6 +149,26 @@ namespace Skeleton.Infrastructure.Data.Migrations
                     b.ToTable("tenant_settings", (string)null);
                 });
 
+            modelBuilder.Entity("Skeleton.Infrastructure.Data.TokenWindowRow", b =>
+                {
+                    b.Property<string>("TenantId")
+                        .HasMaxLength(63)
+                        .HasColumnType("character varying(63)")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("WindowStart")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("window_start");
+
+                    b.Property<int>("Tokens")
+                        .HasColumnType("integer")
+                        .HasColumnName("tokens");
+
+                    b.HasKey("TenantId", "WindowStart");
+
+                    b.ToTable("tenant_token_windows", (string)null);
+                });
+
             modelBuilder.Entity("Skeleton.Infrastructure.Data.ChatTurnRow", b =>
                 {
                     b.HasOne("Skeleton.Infrastructure.Data.ChatSessionRow", null)

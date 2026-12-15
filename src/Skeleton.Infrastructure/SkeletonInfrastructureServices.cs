@@ -23,6 +23,9 @@ public static class SkeletonInfrastructureServices
         services.TryAddSingleton<IChatSessionRegistry, PostgresChatSessionRegistry>();
         services.TryAddSingleton<IConversationStore, PostgresConversationStore>();
         services.TryAddSingleton<TenantSettingsStore>();
+
+        // Shared by every replica, so a tenant's model budget is one budget, not one per replica.
+        services.TryAddSingleton<ITenantTokenBudget, PostgresTenantTokenBudget>();
         return services;
     }
 }

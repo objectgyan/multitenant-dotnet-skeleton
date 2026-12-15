@@ -1,3 +1,4 @@
+using System.Globalization;
 using Skeleton.Core.Conversation;
 using Skeleton.Core.Tenancy;
 using Skeleton.Infrastructure.Security;
@@ -26,11 +27,11 @@ public static class ChatSessionEndpoints
 
     public static RouteGroupBuilder MapChatSessions(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/v1/chat/sessions", StartAsync).RequireCors(CorsPolicy);
+        app.MapPost("/v1/chat/sessions", StartAsync).RequireCors(CorsPolicy).RequireRateLimiting(ChatRequestLimits.StartsPolicy);
 
         var session = app.MapGroup("/v1/chat/sessions/{sessionId:guid}").AddEndpointFilter<ChatSessionFilter>().RequireCors(CorsPolicy);
         session.MapGet("", GetAsync);
-        session.MapPost("/messages", SendAsync);
+        session.MapPost("/messages", SendAsync).RequireRateLimiting(ChatRequestLimits.MessagesPolicy);
         return session;
     }
 
@@ -110,7 +111,22 @@ public static class ChatSessionEndpoints
             return ChatProblems.BadRequest($"text must be 1 to {ConversationPipeline.MaxMessageLength:N0} characters.");
         }
 
-        var outcome = await conversations.SendAsync(tenant, sessionId, body.Text, cancellationToken);
+        // The model runs before anything is saved, so a turn the tenant's budget refused leaves no
+        // trace: the message isn't recorded, and the widget can send it again after Retry-After.
+        MessageOutcome outcome;
+        try
+        {
+            outcome = await conversations.SendAsync(tenant, sessionId, body.Text, cancellationToken);
+        }
+        catch (TenantBudgetExceededException exceeded)
+        {
+            return ChatProblems.TooManyRequests(exceeded.RetryAfter);
+        }
+        catch (TenantBudgetUnavailableException)
+        {
+            return ChatProblems.Unavailable();
+        }
+
         if (outcome.Kind == MessageOutcomeKind.Conflict)
         {
             return ChatProblems.Conflict();
@@ -137,4 +153,22 @@ internal static class ChatProblems
 
     public static IResult Conflict() =>
         Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Conflict", detail: "Another message for this session was being saved. Send it again.");
+
+    // The tenant's token budget or a request limit. Says when to try again and nothing else: not
+    // the budget, not the usage, not which limit.
+    public static IResult TooManyRequests(TimeSpan retryAfter) =>
+        new RetryAfter(Results.Problem(statusCode: StatusCodes.Status429TooManyRequests, title: "Too many requests"), retryAfter);
+
+    // The token budget couldn't be checked, so the model wasn't called (fail closed).
+    public static IResult Unavailable() =>
+        new RetryAfter(Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Service unavailable"), TimeSpan.FromSeconds(5));
+
+    private sealed class RetryAfter(IResult problem, TimeSpan wait) : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext)
+        {
+            httpContext.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+            return problem.ExecuteAsync(httpContext);
+        }
+    }
 }
