@@ -1,7 +1,8 @@
 // Two Key Vaults, both RBAC-only with purge protection:
-// * platform: the session signing keys ("platform--..." secrets), read by the API, seeded by the
-//   deploying person's postprovision hook;
-// * tenants: each tenant's own secrets ("tenant-<id>--<name>"), read by the API.
+// * platform: the session and export link signing keys ("platform--..." secrets), read by the
+//   API only, seeded by the deploying person's postprovision hook;
+// * tenants: each tenant's own secrets ("tenant-<id>--<name>", such as its webhook signing key),
+//   read by the API only.
 
 param location string
 param tags object

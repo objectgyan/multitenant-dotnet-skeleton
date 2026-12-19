@@ -1,5 +1,5 @@
-# Seeds the platform secrets in the platform Key Vault, once: the session signing key ("k1", 32
-# random bytes, base64) and the current key ID. Values go through a temporary file, never a
+# Seeds the platform secrets in the platform Key Vault, once: the session signing key and the
+# export link signing key ("k1" each, 32 random bytes, base64) and their current key IDs. Values go through a temporary file, never a
 # command line, and existing secrets are left alone; rotating a key is a deliberate step
 # (infra/README.md).
 $ErrorActionPreference = 'Stop'
@@ -40,3 +40,5 @@ function Set-SecretOnce([string] $name, [scriptblock] $value) {
 
 Set-SecretOnce 'platform--SessionTokens--Keys--k1' { New-Key }
 Set-SecretOnce 'platform--SessionTokens--CurrentKeyId' { 'k1' }
+Set-SecretOnce 'platform--ExportLinks--Keys--k1' { New-Key }
+Set-SecretOnce 'platform--ExportLinks--CurrentKeyId' { 'k1' }

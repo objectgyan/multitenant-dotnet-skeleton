@@ -27,6 +27,8 @@ param modelName = readEnvironmentVariable('SKEL_MODEL_NAME', 'gpt-4.1-mini') == 
 param modelCapacity = int(readEnvironmentVariable('SKEL_MODEL_CAPACITY', '50'))
 param apiMinReplicas = int(readEnvironmentVariable('SKEL_API_MIN_REPLICAS', '1'))
 param apiMaxReplicas = int(readEnvironmentVariable('SKEL_API_MAX_REPLICAS', '5'))
+param workerReplicas = int(readEnvironmentVariable('SKEL_WORKER_REPLICAS', '1'))
 
-// The image azd last deployed, so a re-provision keeps it.
+// The images azd last deployed, so a re-provision keeps them.
 param apiImage = readEnvironmentVariable('SERVICE_API_IMAGE_NAME', '')
+param workerImage = readEnvironmentVariable('SERVICE_WORKER_IMAGE_NAME', '')

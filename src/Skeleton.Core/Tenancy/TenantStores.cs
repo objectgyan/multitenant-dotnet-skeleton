@@ -10,6 +10,9 @@ public interface ITenantFileStore
 
     // Null when the file doesn't exist in this tenant's container.
     Task<Stream?> OpenReadAsync(TenantContext tenant, string path, CancellationToken cancellationToken);
+
+    // Nothing happens when the file doesn't exist.
+    Task DeleteAsync(TenantContext tenant, string path, CancellationToken cancellationToken);
 }
 
 // Secrets for one tenant (Key Vault), such as the key for a system that tenant connects. The

@@ -113,3 +113,6 @@ jobs:
 
       - name: API image
         run: docker build --file src/Skeleton.Api/Dockerfile --tag skeleton-api:ci .
+
+      - name: Worker image
+        run: docker build --file src/Skeleton.Worker/Dockerfile --tag skeleton-worker:ci .

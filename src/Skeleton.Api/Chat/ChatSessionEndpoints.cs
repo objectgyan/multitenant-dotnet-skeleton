@@ -1,5 +1,6 @@
 using System.Globalization;
 using Skeleton.Core.Conversation;
+using Skeleton.Core.Idempotency;
 using Skeleton.Core.Tenancy;
 using Skeleton.Infrastructure.Security;
 
@@ -96,12 +97,21 @@ public static class ChatSessionEndpoints
             issued.ExpiresAt));
     }
 
+    // A message may carry an Idempotency-Key (README checkpoint 15), so a client that lost the
+    // response can send it again safely: the same key with the same text replays the first reply,
+    // with a fresh token, and the model isn't called again; the same key with different text, or
+    // for another session, gets 422. Keys are this tenant's own: another tenant using the same key
+    // is never seen. Only a reply is stored; a refused or conflicting send frees the key again.
     private static async Task<IResult> SendAsync(
         Guid sessionId,
         SendMessageRequest? body,
+        HttpContext http,
         TenantContextHolder holder,
         ChatConversation conversations,
         SessionTokenService tokens,
+        IIdempotencyStore idempotency,
+        TimeProvider time,
+        ILoggerFactory loggers,
         CancellationToken cancellationToken)
     {
         var tenant = holder.Current;
@@ -111,29 +121,76 @@ public static class ChatSessionEndpoints
             return ChatProblems.BadRequest($"text must be 1 to {ConversationPipeline.MaxMessageLength:N0} characters.");
         }
 
-        // The model runs before anything is saved, so a turn the tenant's budget refused leaves no
-        // trace: the message isn't recorded, and the widget can send it again after Retry-After.
-        MessageOutcome outcome;
+        string? key = null;
+        if (http.Request.Headers.TryGetValue(IdempotencyKey.Header, out var keys))
+        {
+            if (keys.Count != 1 || !IdempotencyKey.IsValid(keys[0]))
+            {
+                return ChatProblems.BadRequest($"{IdempotencyKey.Header} must be 8 to 128 letters, digits, '.', '_', ':' or '-'.");
+            }
+
+            key = keys[0]!;
+            var fingerprint = IdempotencyKey.Fingerprint(HttpMethods.Post, $"/v1/chat/sessions/{sessionId:N}/messages", body.Text);
+            var claim = await idempotency.ClaimAsync(tenant, key, fingerprint, time.GetUtcNow(), cancellationToken);
+            switch (claim.Kind)
+            {
+                case IdempotencyClaimKind.Replay:
+                    http.Response.Headers[IdempotencyKey.ReplayedHeader] = "true";
+                    return Reply(tenant, sessionId, claim.Result!.Reply, claim.Result.Phase, tokens);
+                case IdempotencyClaimKind.InProgress:
+                    return ChatProblems.Conflict("A message with this Idempotency-Key is still being handled. Send it again shortly.");
+                case IdempotencyClaimKind.Mismatch:
+                    SecurityEvents.IdempotencyKeyMismatch(loggers.CreateLogger(SecurityEvents.Category), tenant.TenantId.Value, sessionId);
+                    return ChatProblems.UnprocessableEntity($"This {IdempotencyKey.Header} was already used for a different message.");
+            }
+        }
+
+        var completed = false;
         try
         {
-            outcome = await conversations.SendAsync(tenant, sessionId, body.Text, cancellationToken);
-        }
-        catch (TenantBudgetExceededException exceeded)
-        {
-            return ChatProblems.TooManyRequests(exceeded.RetryAfter);
-        }
-        catch (TenantBudgetUnavailableException)
-        {
-            return ChatProblems.Unavailable();
-        }
+            // The model runs before anything is saved, so a turn the tenant's budget refused leaves no
+            // trace: the message isn't recorded, and the widget can send it again after Retry-After.
+            MessageOutcome outcome;
+            try
+            {
+                outcome = await conversations.SendAsync(tenant, sessionId, body.Text, cancellationToken);
+            }
+            catch (TenantBudgetExceededException exceeded)
+            {
+                return ChatProblems.TooManyRequests(exceeded.RetryAfter);
+            }
+            catch (TenantBudgetUnavailableException)
+            {
+                return ChatProblems.Unavailable();
+            }
 
-        if (outcome.Kind == MessageOutcomeKind.Conflict)
-        {
-            return ChatProblems.Conflict();
-        }
+            if (outcome.Kind == MessageOutcomeKind.Conflict)
+            {
+                return ChatProblems.Conflict();
+            }
 
+            var phase = Camel(outcome.Phase.ToString());
+            if (key is not null)
+            {
+                await idempotency.CompleteAsync(tenant, key, new IdempotentResult(outcome.Reply!, phase), time.GetUtcNow(), CancellationToken.None);
+                completed = true;
+            }
+
+            return Reply(tenant, sessionId, outcome.Reply!, phase, tokens);
+        }
+        finally
+        {
+            if (key is not null && !completed)
+            {
+                await idempotency.ReleaseAsync(tenant, key);
+            }
+        }
+    }
+
+    private static IResult Reply(TenantContext tenant, Guid sessionId, string reply, string phase, SessionTokenService tokens)
+    {
         var issued = tokens.Issue(tenant, sessionId);
-        return Results.Ok(new SendMessageResponse(outcome.Reply!, Camel(outcome.Phase.ToString()), issued.Token, issued.ExpiresAt));
+        return Results.Ok(new SendMessageResponse(reply, phase, issued.Token, issued.ExpiresAt));
     }
 
     // "collecting" or "requested"; "customer" or "assistant".
@@ -151,8 +208,12 @@ internal static class ChatProblems
     // Only for the shape of the request, never for a tenant or session check.
     public static IResult BadRequest(string detail) => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Invalid request", detail: detail);
 
-    public static IResult Conflict() =>
-        Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Conflict", detail: "Another message for this session was being saved. Send it again.");
+    public static IResult Conflict(string detail = "Another message for this session was being saved. Send it again.") =>
+        Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Conflict", detail: detail);
+
+    // About this tenant's own earlier request only: keys are per tenant.
+    public static IResult UnprocessableEntity(string detail) =>
+        Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "Unprocessable request", detail: detail);
 
     // The tenant's token budget or a request limit. Says when to try again and nothing else: not
     // the budget, not the usage, not which limit.

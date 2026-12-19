@@ -60,12 +60,14 @@ public sealed class ChatTurnRow : ITenantOwned
     public DateTimeOffset At { get; set; }
 }
 
-// The entry lookup (tenant_entry_keys): widget key to tenant. The only tenant data read before a
-// TenantContext exists, so it isn't filtered on read; writes are still stamped and checked by
-// row-level security.
+// The entry lookup (tenant_entry_keys): widget key or webhook endpoint ID to tenant. The only
+// tenant data read before a TenantContext exists, so it isn't filtered on read; writes are still
+// stamped and checked by row-level security.
 public sealed class TenantEntryKeyRow : ITenantStamped
 {
     public const string WidgetKey = "widget";
+
+    public const string WebhookEndpoint = "webhook";
 
     public string Kind { get; set; } = "";
 
@@ -106,6 +108,14 @@ public sealed class SkeletonDbContext : DbContext
     public DbSet<ChatTurnRow> Turns => Set<ChatTurnRow>();
 
     public DbSet<TokenWindowRow> TokenWindows => Set<TokenWindowRow>();
+
+    public DbSet<WebhookEventRow> WebhookEvents => Set<WebhookEventRow>();
+
+    public DbSet<BookingConfirmationRow> Confirmations => Set<BookingConfirmationRow>();
+
+    public DbSet<BookingExportRow> Exports => Set<BookingExportRow>();
+
+    public DbSet<IdempotencyKeyRow> IdempotencyKeys => Set<IdempotencyKeyRow>();
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -152,6 +162,11 @@ public sealed class SkeletonDbContext : DbContext
             entity.Property(row => row.State).HasColumnName("state").HasColumnType("jsonb");
             entity.Property(row => row.TurnCount).HasColumnName("turn_count").IsConcurrencyToken();
             entity.HasIndex(row => new { row.TenantId, row.CreatedAt });
+
+            // What rows in other tables point at. Postgres checks foreign keys without row-level
+            // security, so a key on the session ID alone would let a row for one tenant point at
+            // another tenant's session; on (tenant_id, id) it can't.
+            entity.HasAlternateKey(row => new { row.TenantId, row.Id });
         });
 
         modelBuilder.Entity<ChatTurnRow>(entity =>
@@ -164,7 +179,9 @@ public sealed class SkeletonDbContext : DbContext
             entity.Property(row => row.Speaker).HasColumnName("speaker").HasMaxLength(16);
             entity.Property(row => row.Text).HasColumnName("text");
             entity.Property(row => row.At).HasColumnName("at");
-            entity.HasOne<ChatSessionRow>().WithMany().HasForeignKey(row => row.SessionId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<ChatSessionRow>().WithMany()
+                .HasForeignKey(row => new { row.TenantId, row.SessionId }).HasPrincipalKey(session => new { session.TenantId, session.Id })
+                .OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(row => row.TenantId);
         });
 
@@ -175,6 +192,67 @@ public sealed class SkeletonDbContext : DbContext
             entity.Property(row => row.TenantId).HasColumnName("tenant_id").HasMaxLength(63);
             entity.Property(row => row.WindowStart).HasColumnName("window_start");
             entity.Property(row => row.Tokens).HasColumnName("tokens");
+        });
+
+        // Every key and unique index below leads with tenant_id, so a value one tenant picks (an
+        // event ID, an idempotency key) can never collide with, or reveal, another tenant's
+        // (CrossTenant/UniqueIndexTests checks every unique index in the database).
+        modelBuilder.Entity<WebhookEventRow>(entity =>
+        {
+            entity.ToTable("webhook_events");
+            entity.HasKey(row => new { row.TenantId, row.Id });
+            entity.Property(row => row.TenantId).HasColumnName("tenant_id").HasMaxLength(63);
+            entity.Property(row => row.Id).HasColumnName("id");
+            entity.Property(row => row.EventId).HasColumnName("event_id").HasMaxLength(72);
+            entity.Property(row => row.BookingId).HasColumnName("booking_id");
+            entity.Property(row => row.DropOffDay).HasColumnName("drop_off_day").HasMaxLength(16);
+            entity.Property(row => row.Status).HasColumnName("status").HasMaxLength(16);
+            entity.Property(row => row.ReceivedAt).HasColumnName("received_at");
+            entity.Property(row => row.ClaimedUntil).HasColumnName("claimed_until");
+            entity.Property(row => row.ProcessedAt).HasColumnName("processed_at");
+            entity.HasIndex(row => new { row.TenantId, row.EventId }).IsUnique();
+            entity.HasIndex(row => new { row.TenantId, row.Status, row.ReceivedAt });
+        });
+
+        modelBuilder.Entity<BookingConfirmationRow>(entity =>
+        {
+            entity.ToTable("booking_confirmations");
+            entity.HasKey(row => new { row.TenantId, row.SessionId });
+            entity.Property(row => row.TenantId).HasColumnName("tenant_id").HasMaxLength(63);
+            entity.Property(row => row.SessionId).HasColumnName("session_id");
+            entity.Property(row => row.DropOffDay).HasColumnName("drop_off_day").HasMaxLength(16);
+            entity.Property(row => row.EventId).HasColumnName("event_id").HasMaxLength(72);
+            entity.Property(row => row.ConfirmedAt).HasColumnName("confirmed_at");
+            entity.HasOne<ChatSessionRow>().WithMany()
+                .HasForeignKey(row => new { row.TenantId, row.SessionId }).HasPrincipalKey(session => new { session.TenantId, session.Id })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<BookingExportRow>(entity =>
+        {
+            entity.ToTable("booking_exports");
+            entity.HasKey(row => new { row.TenantId, row.Id });
+            entity.Property(row => row.TenantId).HasColumnName("tenant_id").HasMaxLength(63);
+            entity.Property(row => row.Id).HasColumnName("id");
+            entity.Property(row => row.Day).HasColumnName("day");
+            entity.Property(row => row.Path).HasColumnName("path").HasMaxLength(1024);
+            entity.Property(row => row.Rows).HasColumnName("rows");
+            entity.Property(row => row.CreatedAt).HasColumnName("created_at");
+            entity.HasIndex(row => new { row.TenantId, row.Day }).IsUnique();
+        });
+
+        modelBuilder.Entity<IdempotencyKeyRow>(entity =>
+        {
+            entity.ToTable("idempotency_keys");
+            entity.HasKey(row => new { row.TenantId, row.Key });
+            entity.Property(row => row.TenantId).HasColumnName("tenant_id").HasMaxLength(63);
+            entity.Property(row => row.Key).HasColumnName("key").HasMaxLength(128);
+            entity.Property(row => row.Fingerprint).HasColumnName("fingerprint");
+            entity.Property(row => row.Reply).HasColumnName("reply");
+            entity.Property(row => row.Phase).HasColumnName("phase").HasMaxLength(16);
+            entity.Property(row => row.CreatedAt).HasColumnName("created_at");
+            entity.Property(row => row.CompletedAt).HasColumnName("completed_at");
+            entity.HasIndex(row => new { row.TenantId, row.CreatedAt });
         });
 
         // Every tenant-owned entity, now and later, gets the tenant filter.

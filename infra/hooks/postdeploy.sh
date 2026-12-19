@@ -1,7 +1,7 @@
 #!/bin/sh
-# Runs the migrate job with the API image azd just deployed: creates the API's Postgres role,
-# migrates as the owner, and grants the API table access. Fails the deploy if it fails.
-# On the very first deploy the API restarts until this has created its role.
+# Runs the migrate job with the API image azd just deployed: creates the API's and the worker's
+# Postgres roles, migrates as the owner, and grants both table access. Fails the deploy if it
+# fails. On the very first deploy the API and the worker restart until this has created their roles.
 set -eu
 
 group="${AZURE_RESOURCE_GROUP:?run azd provision first}"

@@ -2,8 +2,8 @@ using System.Xml.Linq;
 
 namespace Skeleton.Core.Tests;
 
-// Dependencies point inward: the API depends on the rest, the middle layers depend only on Core,
-// and Core depends on nothing. Read from the project files because an empty project emits no
+// Dependencies point inward: the API depends on the rest, the worker on Core and Infrastructure
+// only (no model, no API), the middle layers depend only on Core, and Core depends on nothing. Read from the project files because an empty project emits no
 // assembly references, so a reflection check would pass vacuously.
 public sealed class ProjectDependencyTests
 {
@@ -15,7 +15,7 @@ public sealed class ProjectDependencyTests
     public void Every_source_project_has_a_layer()
     {
         SourceProjects.Keys.ShouldBe(
-            ["Skeleton.AI", "Skeleton.Api", "Skeleton.Core", "Skeleton.Infrastructure"],
+            ["Skeleton.AI", "Skeleton.Api", "Skeleton.Core", "Skeleton.Infrastructure", "Skeleton.Worker"],
             ignoreOrder: true,
             "A new project under src/ needs a place in the dependency rules in this test.");
     }
@@ -34,6 +34,13 @@ public sealed class ProjectDependencyTests
     public void Middle_layers_reference_only_core(string name)
     {
         SourceProjects[name].ProjectReferences.ShouldAllBe(reference => reference == "Skeleton.Core");
+    }
+
+    // A job never calls the model and never runs API code: what it can reach is its tenant's data.
+    [Fact]
+    public void The_worker_references_only_core_and_infrastructure()
+    {
+        SourceProjects["Skeleton.Worker"].ProjectReferences.ShouldBe(["Skeleton.Core", "Skeleton.Infrastructure"], ignoreOrder: true);
     }
 
     [Fact]

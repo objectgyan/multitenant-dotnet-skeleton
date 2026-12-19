@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Skeleton.Api\Skeleton.Api.csproj" />
     <ProjectReference Include="..\..\src\Skeleton.Infrastructure\Skeleton.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Skeleton.Worker\Skeleton.Worker.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks what the later hooks need before anything is created: the Azure CLI, signed in (azd
-# and az keep separate sign-ins), and openssl for generating the session signing key.
+# and az keep separate sign-ins), and openssl for generating the signing keys.
 set -eu
 
 if ! command -v az >/dev/null 2>&1; then
@@ -14,7 +14,7 @@ if ! az account show --output none 2>/dev/null; then
 fi
 
 if ! command -v openssl >/dev/null 2>&1; then
-  echo "openssl is needed to generate the session signing key." >&2
+  echo "openssl is needed to generate the signing keys." >&2
   exit 1
 fi
 

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Seeds the platform secrets in the platform Key Vault, once: the session signing key ("k1", 32
-# random bytes, base64) and the current key ID. Values go through a private temporary file, never
+# Seeds the platform secrets in the platform Key Vault, once: the session signing key and the
+# export link signing key ("k1" each, 32 random bytes, base64) and their current key IDs. Values go through a private temporary file, never
 # a command line, and existing secrets are left alone; rotating a key is a deliberate step
 # (infra/README.md).
 set -eu
@@ -41,3 +41,5 @@ set_once() {
 
 set_once 'platform--SessionTokens--Keys--k1' "$(openssl rand -base64 32)"
 set_once 'platform--SessionTokens--CurrentKeyId' 'k1'
+set_once 'platform--ExportLinks--Keys--k1' "$(openssl rand -base64 32)"
+set_once 'platform--ExportLinks--CurrentKeyId' 'k1'

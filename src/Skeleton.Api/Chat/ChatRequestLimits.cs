@@ -1,30 +1,36 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
+using Skeleton.Core.Webhooks;
 
 namespace Skeleton.Api.Chat;
 
-// Cheap request limits in front of the chat endpoints, as defence in depth: messages per session
-// and session starts per client address. They're per replica, so they cap bursts rather than
-// guarantee anything across replicas; the tenant's token budget (TenantTokenBudgetClient) is the
-// guarantee. They run before ChatSessionFilter, so they never read the tenant: the session ID
-// comes from the route, unchecked, and the address from the connection (after forwarded
-// headers). A rejection is the same content-free 429 the budget gives.
+// Cheap request limits in front of the chat and webhook endpoints, as defence in depth: messages
+// per session, session starts per client address and webhook calls per endpoint. They're per
+// replica, so they cap bursts rather than guarantee anything across replicas; the tenant's token
+// budget (TenantTokenBudgetClient) and webhook queue limit (WebhookLimits) are the guarantees.
+// They run before ChatSessionFilter and the webhook gate, so they never read the tenant: the
+// session and endpoint IDs come from the route, unchecked, and the address from the connection
+// (after forwarded headers). A rejection is the same content-free 429 the budget gives.
 //
-// "RateLimits": { "MessagesPerMinutePerSession": 20, "SessionStartsPerMinutePerIp": 30 }
+// "RateLimits": { "MessagesPerMinutePerSession": 20, "SessionStartsPerMinutePerIp": 30,
+//                 "WebhookCallsPerMinutePerEndpoint": 600 }
 public static class ChatRequestLimits
 {
     public const string Section = "RateLimits";
     public const string MessagesPolicy = "chat-messages";
     public const string StartsPolicy = "chat-starts";
+    public const string WebhooksPolicy = "webhooks";
 
     public const int DefaultMessagesPerMinutePerSession = 20;
     public const int DefaultSessionStartsPerMinutePerIp = 30;
+    public const int DefaultWebhookCallsPerMinutePerEndpoint = 600;
 
     public static IServiceCollection AddChatRequestLimits(this IServiceCollection services, IConfiguration configuration)
     {
         var messages = Limit(configuration, "MessagesPerMinutePerSession", DefaultMessagesPerMinutePerSession);
         var starts = Limit(configuration, "SessionStartsPerMinutePerIp", DefaultSessionStartsPerMinutePerIp);
+        var webhooks = Limit(configuration, "WebhookCallsPerMinutePerEndpoint", DefaultWebhookCallsPerMinutePerEndpoint);
 
         return services.AddRateLimiter(options =>
         {
@@ -32,6 +38,8 @@ public static class ChatRequestLimits
                 RateLimitPartition.GetFixedWindowLimiter(SessionKey(http), _ => PerMinute(messages)));
             options.AddPolicy(StartsPolicy, http =>
                 RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => PerMinute(starts)));
+            options.AddPolicy(WebhooksPolicy, http =>
+                RateLimitPartition.GetFixedWindowLimiter(EndpointKey(http), _ => PerMinute(webhooks)));
 
             options.OnRejected = (context, cancellationToken) =>
             {
@@ -49,6 +57,10 @@ public static class ChatRequestLimits
     // each spelling of the same session must count against the same limit.
     private static string SessionKey(HttpContext http) =>
         Guid.TryParse(http.GetRouteValue("sessionId")?.ToString(), out var session) ? session.ToString("N") : "invalid";
+
+    // Malformed endpoint IDs share one partition, so made-up IDs can't each get a fresh limit.
+    private static string EndpointKey(HttpContext http) =>
+        http.GetRouteValue("endpointId")?.ToString() is { } endpoint && WebhookEntry.IsEndpointId(endpoint) ? endpoint : "invalid";
 
     private static FixedWindowRateLimiterOptions PerMinute(int permits) => new()
     {

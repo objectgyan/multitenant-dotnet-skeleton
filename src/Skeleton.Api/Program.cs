@@ -3,6 +3,8 @@ using OpenTelemetry.Trace;
 using Skeleton.AI;
 using Skeleton.Api;
 using Skeleton.Api.Chat;
+using Skeleton.Api.Exports;
+using Skeleton.Api.Webhooks;
 using Skeleton.Infrastructure.Security;
 using Skeleton.Infrastructure.Telemetry;
 
@@ -37,6 +39,12 @@ if (app.Environment.IsDevelopment())
 
 await app.Services.EnsureRowLevelSecurityAppliesAsync(CancellationToken.None);
 
+// "export-link": prints a signed download link to one tenant's export, then exits.
+if (args is [ExportLinkCommand.Name, ..])
+{
+    return await ExportLinkCommand.RunAsync(app.Services, app.Configuration, app.Environment.IsDevelopment(), args[1..], Console.Out, CancellationToken.None);
+}
+
 if (app.Configuration.GetValue<bool>("ForwardedHeaders:Enabled"))
 {
     app.UseForwardedHeaders();
@@ -48,6 +56,8 @@ app.UseRateLimiter();
 app.UseCors();
 app.MapHealthChecks("/healthz");
 app.MapChatSessions();
+app.MapWorkshopWebhooks();
+app.MapExportLinks();
 
 await app.RunAsync();
 return 0;

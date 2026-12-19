@@ -138,6 +138,9 @@ public sealed class TenancyTests
         public ValueTask<TenantRecord?> FindByWidgetKeyAsync(string publicKey, CancellationToken cancellationToken) =>
             ValueTask.FromResult(tenants.SingleOrDefault(tenant => tenant.WebChat.PublicKey == publicKey));
 
+        public ValueTask<TenantRecord?> FindByWebhookEndpointAsync(string endpointId, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(tenants.SingleOrDefault(tenant => tenant.Webhooks?.EndpointId == endpointId));
+
         public ValueTask<TenantRecord?> FindAsync(TenantId id, CancellationToken cancellationToken) =>
             ValueTask.FromResult(tenants.SingleOrDefault(tenant => tenant.Id == id));
     }

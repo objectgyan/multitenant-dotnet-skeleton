@@ -4,6 +4,7 @@
     <Project Path="src/Skeleton.Api/Skeleton.Api.csproj" />
     <Project Path="src/Skeleton.Core/Skeleton.Core.csproj" />
     <Project Path="src/Skeleton.Infrastructure/Skeleton.Infrastructure.csproj" />
+    <Project Path="src/Skeleton.Worker/Skeleton.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Skeleton.AI.Tests/Skeleton.AI.Tests.csproj" />

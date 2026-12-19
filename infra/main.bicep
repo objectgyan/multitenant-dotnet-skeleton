@@ -60,6 +60,13 @@ param apiMaxReplicas int = 5
 @description('Set by azd after the first deploy (SERVICE_API_IMAGE_NAME); a placeholder before.')
 param apiImage string = ''
 
+@description('Set by azd after the first deploy (SERVICE_WORKER_IMAGE_NAME); a placeholder before.')
+param workerImage string = ''
+
+@minValue(1)
+@maxValue(3)
+param workerReplicas int = 1
+
 var placeholderImage = 'mcr.microsoft.com/k8se/quickstart:latest'
 var resourceToken = toLower(uniqueString(subscription().id, environmentName))
 var tags = {
@@ -93,7 +100,7 @@ module monitoring 'modules/monitoring.bicep' = {
     location: location
     tags: tags
     resourceToken: resourceToken
-    publisherPrincipalIds: [identities.outputs.api.principalId]
+    publisherPrincipalIds: [identities.outputs.api.principalId, identities.outputs.worker.principalId]
     readerPrincipalIds: insightsReaderIds
     readerPrincipalType: insightsReaderType
   }
@@ -106,7 +113,7 @@ module registry 'modules/registry.bicep' = {
     location: location
     tags: tags
     resourceToken: resourceToken
-    pullPrincipalIds: [identities.outputs.api.principalId, identities.outputs.migrator.principalId]
+    pullPrincipalIds: [identities.outputs.api.principalId, identities.outputs.worker.principalId, identities.outputs.migrator.principalId]
   }
 }
 
@@ -130,7 +137,7 @@ module storage 'modules/storage.bicep' = {
     location: location
     tags: tags
     resourceToken: resourceToken
-    contributorPrincipalIds: [identities.outputs.api.principalId]
+    contributorPrincipalIds: [identities.outputs.api.principalId, identities.outputs.worker.principalId]
   }
 }
 
@@ -177,8 +184,10 @@ module apps 'modules/apps.bicep' = {
     workspaceId: monitoring.outputs.workspaceId
     registryServer: registry.outputs.loginServer
     apiIdentity: identities.outputs.api
+    workerIdentity: identities.outputs.worker
     migratorIdentity: identities.outputs.migrator
     apiImage: empty(apiImage) ? placeholderImage : apiImage
+    workerImage: empty(workerImage) ? placeholderImage : workerImage
     postgresHost: database.outputs.host
     postgresDatabase: database.outputs.databaseName
     platformVaultUri: secrets.outputs.platformVaultUri
@@ -191,6 +200,7 @@ module apps 'modules/apps.bicep' = {
     modelDeploymentType: model.outputs.deploymentType
     apiMinReplicas: apiMinReplicas
     apiMaxReplicas: apiMaxReplicas
+    workerReplicas: workerReplicas
   }
 }
 
@@ -200,6 +210,7 @@ output AZURE_RESOURCE_GROUP string = group.name
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = registry.outputs.loginServer
 output API_URL string = apps.outputs.apiUrl
 output API_APP_NAME string = apps.outputs.apiAppName
+output WORKER_APP_NAME string = apps.outputs.workerAppName
 output MIGRATE_JOB_NAME string = apps.outputs.migrateJobName
 output PLATFORM_KEY_VAULT_NAME string = secrets.outputs.platformVaultName
 output TENANT_KEY_VAULT_NAME string = secrets.outputs.tenantVaultName

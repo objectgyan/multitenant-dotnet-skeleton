@@ -5,8 +5,8 @@
 
 The model runs only as a Standard (regional) deployment in an allowed region; no keys,
 passwords or shared-key access anywhere (every service is reached with Entra ID); least
-privilege (no broad roles); and the API and the migrate job get exactly the settings the app
-reads. Python 3 standard library only. Exits 1 listing every breach.
+privilege (no broad roles); the API, the worker and the migrate job get exactly the settings
+the app reads; and the worker has no ingress and never the owner's connection. Python 3 standard library only. Exits 1 listing every breach.
 """
 
 import json
@@ -53,8 +53,22 @@ API_SETTINGS = {
     "Model__DeploymentType": None,
     "APPLICATIONINSIGHTS_CONNECTION_STRING": None,
     "ForwardedHeaders__Enabled": "true",
+    "Links__BaseUrl": None,
     "ASPNETCORE_ENVIRONMENT": "Production",
 }
+
+WORKER_SETTINGS = {
+    "AZURE_CLIENT_ID": None,
+    "ConnectionStrings__Skeleton": None,
+    "Postgres__EntraAuthentication": "true",
+    "Storage__ServiceUri": None,
+    "APPLICATIONINSIGHTS_CONNECTION_STRING": None,
+    "DOTNET_ENVIRONMENT": "Production",
+}
+
+# What a background job must never hold: the owner's connection, the model, or any Key Vault
+# (it signs nothing, and tenant secrets are the API's).
+WORKER_FORBIDDEN = {"ConnectionStrings__SkeletonMigrations", "Postgres__AppRoles", "Model__Endpoint", "KeyVault__Uri", "KeyVault__PlatformUri"}
 
 MIGRATE_SETTINGS = {
     "AZURE_CLIENT_ID": None,
@@ -63,6 +77,8 @@ MIGRATE_SETTINGS = {
     "Postgres__AppRoles": None,
     "ASPNETCORE_ENVIRONMENT": "Production",
 }
+
+KEY_VAULT_TYPE = "Microsoft.KeyVault/vaults"
 
 CONNECTION_STRINGS = {"ConnectionStrings__Skeleton", "ConnectionStrings__SkeletonMigrations"}
 
@@ -131,7 +147,7 @@ def main(path):
             expect("password" not in value.lower(), f"{label}: {name} must not hold a password")
 
     seen = set()
-    api_found = migrate_found = False
+    api_found = worker_found = migrate_found = False
     for resource, owner in resources(template):
         kind = resource.get("type", "")
         props = resource.get("properties", {})
@@ -168,6 +184,11 @@ def main(path):
         elif kind == "Microsoft.Authorization/roleAssignments":
             role = props.get("roleDefinitionId", "")
             expect(not any(broad in role for broad in BROAD_ROLES), f"broad role assigned: {role}")
+            # No Key Vault role for the worker, on either vault.
+            expect(
+                not (KEY_VAULT_TYPE in str(resource.get("scope", "")) and "worker" in str(props.get("principalId", ""))),
+                "the worker must have no Key Vault role",
+            )
         elif kind in ("Microsoft.App/containerApps", "Microsoft.App/jobs"):
             configuration = props.get("configuration", {})
             expect(not configuration.get("secrets"), f"{resource.get('name')}: no Container Apps secrets; use the managed identity")
@@ -175,8 +196,9 @@ def main(path):
                 for variable in container.get("env", []):
                     name = variable.get("name", "")
                     expect("secretRef" not in variable, f"{name}: app settings hold no secrets; use the managed identity")
-                    # Session signing keys live in the platform vault, never in app settings.
+                    # Signing keys live in the platform vault, never in app settings.
                     expect(not name.startswith("SessionTokens__"), f"{name}: session signing keys come from the platform Key Vault")
+                    expect(not name.startswith("ExportLinks__"), f"{name}: export link keys come from the platform Key Vault")
 
                 if kind == "Microsoft.App/containerApps" and container.get("name") == "api":
                     api_found = True
@@ -190,6 +212,13 @@ def main(path):
                         bool(probes) and all(probe.get("httpGet", {}).get("path") == "/healthz" for probe in probes),
                         "API: health probes must use /healthz",
                     )
+                elif kind == "Microsoft.App/containerApps" and container.get("name") == "worker":
+                    worker_found = True
+                    check_settings("worker", container, WORKER_SETTINGS)
+                    names = {variable.get("name") for variable in container.get("env", [])}
+                    for name in sorted(WORKER_FORBIDDEN & names):
+                        problems.append(f"worker: must not have {name}")
+                    expect(not configuration.get("ingress"), "worker: must have no ingress")
                 elif kind == "Microsoft.App/jobs" and container.get("name") == "migrate":
                     migrate_found = True
                     check_settings("migrate job", container, MIGRATE_SETTINGS)
@@ -207,6 +236,7 @@ def main(path):
     ]:
         expect(required in seen, f"no {required} found; the checks above didn't run")
     expect(api_found, "no container app with an 'api' container found")
+    expect(worker_found, "no container app with a 'worker' container found")
     expect(migrate_found, "no job with a 'migrate' container found")
 
     for problem in problems:

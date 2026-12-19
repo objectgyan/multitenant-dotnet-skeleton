@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Skeleton.Core.Conversation;
+using Skeleton.Core.Webhooks;
 
 namespace Skeleton.Core.Tenancy;
 
@@ -46,11 +47,12 @@ public sealed partial class WebChatEntry
     private static partial Regex PublicKeyPattern();
 }
 
-// One tenant: who they are and how their web chat is reached. Stored as tenant data;
-// tenant_entry_keys indexes the widget key for entry.
+// One tenant: who they are, how their web chat is reached and, if they connect a workshop
+// system, its webhook endpoint. Stored as tenant data; tenant_entry_keys indexes the widget key
+// and the webhook endpoint ID for entry.
 public sealed class TenantRecord
 {
-    public TenantRecord(TenantId id, string displayName, WebChatEntry webChat)
+    public TenantRecord(TenantId id, string displayName, WebChatEntry webChat, WebhookEntry? webhooks = null)
     {
         if (id.Value is null)
         {
@@ -65,6 +67,7 @@ public sealed class TenantRecord
         Id = id;
         DisplayName = displayName.Trim();
         WebChat = webChat ?? throw new ArgumentNullException(nameof(webChat));
+        Webhooks = webhooks;
     }
 
     public TenantId Id { get; }
@@ -72,6 +75,8 @@ public sealed class TenantRecord
     public string DisplayName { get; }
 
     public WebChatEntry WebChat { get; }
+
+    public WebhookEntry? Webhooks { get; }
 }
 
 // Everything a conversation needs about its tenant: the record, the tenant's own wording, and its
