@@ -15,6 +15,10 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Caching.Memory" Version="10.0.15" />
   </ItemGroup>
+  <ItemGroup Label="Hosting">
+    <!-- The worker host (Host.CreateApplicationBuilder, BackgroundService). -->
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
+  </ItemGroup>
   <ItemGroup Label="Azure">
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
     <PackageVersion Include="Azure.Security.KeyVault.Secrets" Version="4.12.0" />

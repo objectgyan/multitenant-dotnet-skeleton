@@ -29,6 +29,19 @@ public sealed class BlobTenantFileStore(BlobServiceClient service) : ITenantFile
             return null;
         }
     }
+
+    public async Task DeleteAsync(TenantContext tenant, string path, CancellationToken cancellationToken)
+    {
+        var blob = service.GetBlobContainerClient(TenantStorageNames.Container(tenant)).GetBlobClient(TenantStorageNames.BlobPath(path));
+        try
+        {
+            await blob.DeleteIfExistsAsync(cancellationToken: cancellationToken);
+        }
+        catch (RequestFailedException exception) when (exception.Status == 404)
+        {
+            // The tenant's container doesn't exist yet.
+        }
+    }
 }
 
 // Key Vault secrets named per tenant ("tenant-<id>--<name>"). The tenant part comes only from the

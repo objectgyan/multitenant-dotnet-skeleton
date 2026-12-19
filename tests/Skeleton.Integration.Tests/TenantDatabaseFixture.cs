@@ -6,13 +6,14 @@ using Testcontainers.PostgreSql;
 
 namespace Skeleton.Integration.Tests;
 
-// A real Postgres 16 set up the way production is: migrations run as the owner, and the app
-// connects as skeleton_app, a role that can't bypass row-level security. The two fictional shops
-// are seeded through the settings store.
+// A real Postgres 16 set up the way production is: migrations run as the owner, the API connects
+// as skeleton_app and the worker as skeleton_worker, roles that can't bypass row-level security.
+// The two fictional shops are seeded through the settings store.
 public sealed class TenantDatabaseFixture : IAsyncLifetime
 {
     public const string Image = "postgres:16-alpine";
     public const string AppRole = "skeleton_app";
+    public const string WorkerRole = "skeleton_worker";
 
     private readonly PostgreSqlContainer _container = new PostgreSqlBuilder(Image).Build();
 
@@ -21,6 +22,11 @@ public sealed class TenantDatabaseFixture : IAsyncLifetime
     public string AppConnection { get; private set; } = "";
 
     public SkeletonDbContextFactory Factory { get; private set; } = null!;
+
+    public string WorkerConnection { get; private set; } = "";
+
+    // As the worker connects: its own role, no wider than the API's.
+    public SkeletonDbContextFactory WorkerFactory { get; private set; } = null!;
 
     public TenantSettingsStore Settings { get; private set; } = null!;
 
@@ -41,10 +47,13 @@ public sealed class TenantDatabaseFixture : IAsyncLifetime
         // As in Azure: the app role exists first, then the migrator migrates as the owner and
         // grants the role its table access.
         await ExecuteAsOwnerAsync($"CREATE ROLE {AppRole} LOGIN PASSWORD 'test-only' NOSUPERUSER NOBYPASSRLS;");
-        await DatabaseMigrator.MigrateAsync(new PostgresSettings(OwnerConnection, entra: null), [AppRole], CancellationToken.None);
+        await ExecuteAsOwnerAsync($"CREATE ROLE {WorkerRole} LOGIN PASSWORD 'test-only' NOSUPERUSER NOBYPASSRLS;");
+        await DatabaseMigrator.MigrateAsync(new PostgresSettings(OwnerConnection, entra: null), [AppRole, WorkerRole], CancellationToken.None);
 
         AppConnection = new NpgsqlConnectionStringBuilder(OwnerConnection) { Username = AppRole, Password = "test-only" }.ConnectionString;
+        WorkerConnection = new NpgsqlConnectionStringBuilder(OwnerConnection) { Username = WorkerRole, Password = "test-only" }.ConnectionString;
         Factory = new SkeletonDbContextFactory(AppConnection);
+        WorkerFactory = new SkeletonDbContextFactory(WorkerConnection);
         Settings = new TenantSettingsStore(Factory, TimeProvider.System);
         Directory = new PostgresTenantDirectory(Factory);
         Sessions = new PostgresChatSessionRegistry(Factory, TimeProvider.System);
@@ -59,6 +68,7 @@ public sealed class TenantDatabaseFixture : IAsyncLifetime
     public async ValueTask DisposeAsync()
     {
         await Factory.DisposeAsync();
+        await WorkerFactory.DisposeAsync();
         await _container.DisposeAsync();
     }
 
@@ -108,6 +118,7 @@ public sealed class TenantDatabaseFixture : IAsyncLifetime
         settings.DisplayName = $"Test {suffix} Cycles";
         settings.WebChat.PublicKey = $"pk_test_test{suffix}000000000001";
         settings.WebChat.AllowedOrigins = [$"https://www.test{suffix}.example.com"];
+        settings.Webhooks = new TenantSettingsDocument.WebhookSettings { EndpointId = $"wh_test_test{suffix}000000000001" };
         return settings;
     }
 }

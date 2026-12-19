@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Skeleton.Core.Webhooks;
 using Skeleton.Infrastructure.Data;
 
 namespace Skeleton.Integration.Tests.CrossTenant;
@@ -30,6 +31,15 @@ public sealed class RowLevelSecurityTests(TenantDatabaseFixture db) : IAsyncLife
         // The scripted analyzer doesn't call the model, so the token budget gets its row directly: one
         // token, against no practical limit, since every test in this class writes one.
         await new PostgresTenantTokenBudget(db.Factory, TimeProvider.System).ReserveAsync(TenantDatabaseFixture.Northside, 1, int.MaxValue, Ct);
+
+        // The async paths' tables, through their stores.
+        var tenant = TenantDatabaseFixture.Northside;
+        var booking = await _api.BookAsync(TestApi.Northside);
+        var now = DateTimeOffset.UtcNow;
+        await new PostgresWebhookInbox(db.Factory).EnqueueAsync(tenant, new WorkshopEvent("evt_" + Guid.NewGuid().ToString("N"), booking.SessionId, "friday"), now, Ct);
+        (await new PostgresBookingConfirmations(db.WorkerFactory).ConfirmAsync(tenant, booking.SessionId, "friday", "evt_rls00001", now, Ct)).ShouldBe(ConfirmOutcome.Confirmed);
+        await new PostgresBookingExports(db.WorkerFactory).RecordAsync(tenant, DateOnly.FromDateTime(now.UtcDateTime).AddDays(-400), "exports/rls.csv", 0, now, Ct);
+        await new PostgresIdempotencyStore(db.Factory).ClaimAsync(tenant, "rls-" + Guid.NewGuid().ToString("N"), new byte[32], now, Ct);
     }
 
     public ValueTask DisposeAsync()

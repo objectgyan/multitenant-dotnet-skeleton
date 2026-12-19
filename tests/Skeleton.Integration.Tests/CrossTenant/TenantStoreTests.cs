@@ -19,10 +19,12 @@ public sealed class AzuriteFixture : IAsyncLifetime
 
     public BlobServiceClient Blobs { get; private set; } = null!;
 
+    public string ConnectionString => _container.GetConnectionString();
+
     public async ValueTask InitializeAsync()
     {
         await _container.StartAsync();
-        Blobs = new BlobServiceClient(_container.GetConnectionString());
+        Blobs = new BlobServiceClient(ConnectionString);
     }
 
     public ValueTask DisposeAsync() => _container.DisposeAsync();

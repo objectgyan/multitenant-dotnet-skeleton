@@ -3,6 +3,8 @@ using OpenTelemetry.Trace;
 using Skeleton.AI;
 using Skeleton.Api;
 using Skeleton.Api.Chat;
+using Skeleton.Api.Exports;
+using Skeleton.Api.Webhooks;
 using Skeleton.Infrastructure.Security;
 using Skeleton.Infrastructure.Telemetry;
 
@@ -48,6 +50,8 @@ app.UseRateLimiter();
 app.UseCors();
 app.MapHealthChecks("/healthz");
 app.MapChatSessions();
+app.MapWorkshopWebhooks();
+app.MapExportLinks();
 
 await app.RunAsync();
 return 0;

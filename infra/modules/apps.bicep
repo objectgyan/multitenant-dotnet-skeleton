@@ -1,5 +1,6 @@
-// The Container Apps environment on the apps subnet, the API (public HTTPS ingress) and the
-// migrate job. Each runs as its own managed identity, and no setting holds a credential:
+// The Container Apps environment on the apps subnet, the API (public HTTPS ingress), the worker
+// (no ingress) and the migrate job. Each runs as its own managed identity, and no setting holds a
+// credential:
 // Postgres, Key Vault, Storage, the model and Application Insights all take Entra ID tokens for
 // that identity (AZURE_CLIENT_ID tells DefaultAzureCredential which one).
 
@@ -11,10 +12,14 @@ param workspaceId string
 param registryServer string
 
 param apiIdentity object
+param workerIdentity object
 param migratorIdentity object
 
 @description('The image azd last deployed; a placeholder until the first deploy.')
 param apiImage string
+
+@description('The worker image azd last deployed; a placeholder until the first deploy.')
+param workerImage string
 
 param postgresHost string
 param postgresDatabase string
@@ -30,6 +35,7 @@ param modelDeploymentType string
 
 param apiMinReplicas int = 1
 param apiMaxReplicas int = 5
+param workerReplicas int = 1
 
 // No password: with Postgres__EntraAuthentication the app signs in with an Entra token.
 var postgres = 'Host=${postgresHost};Database=${postgresDatabase}'
@@ -114,9 +120,48 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
   }
 }
 
+// The tenant jobs (README checkpoint 12): webhook events, booking exports and the retention
+// purge, each once per tenant as that tenant. No ingress, nothing listens. It connects to Postgres
+// as its own role, never the owner's; it reads only the platform vault (the export link keys) and
+// writes only Blob storage, and holds no model or tenant-vault access.
+resource worker 'Microsoft.App/containerApps@2024-03-01' = {
+  name: 'ca-skel-worker'
+  location: location
+  tags: union(tags, { 'azd-service-name': 'worker' })
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${workerIdentity.id}': {} } }
+  properties: {
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      activeRevisionsMode: 'Single'
+      registries: [{ server: registryServer, identity: workerIdentity.id }]
+    }
+    template: {
+      containers: [
+        {
+          name: 'worker'
+          image: workerImage
+          resources: { cpu: json('0.25'), memory: '0.5Gi' }
+          env: [
+            { name: 'DOTNET_ENVIRONMENT', value: 'Production' }
+            { name: 'AZURE_CLIENT_ID', value: workerIdentity.clientId }
+            { name: 'ConnectionStrings__Skeleton', value: '${postgres};Username=${workerIdentity.name};Ssl Mode=Require' }
+            { name: 'Postgres__EntraAuthentication', value: 'true' }
+            { name: 'KeyVault__PlatformUri', value: platformVaultUri }
+            { name: 'Storage__ServiceUri', value: blobEndpoint }
+            { name: 'Links__BaseUrl', value: 'https://${api.properties.configuration.ingress.fqdn}/' }
+            { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insightsConnectionString }
+          ]
+        }
+      ]
+      scale: { minReplicas: workerReplicas, maxReplicas: workerReplicas }
+    }
+  }
+}
+
 // Runs the API image with "migrate" as the migrator (the database's Entra admin) after each
-// deploy: creates the API's Postgres role, migrates, and grants the API table access. Started by
-// the postdeploy hook with the API's current image.
+// deploy: creates the API's and the worker's Postgres roles, migrates, and grants both table
+// access. Started by the postdeploy hook with the API's current image.
 resource migrate 'Microsoft.App/jobs@2024-03-01' = {
   name: 'caj-skel-migrate'
   location: location
@@ -144,8 +189,8 @@ resource migrate 'Microsoft.App/jobs@2024-03-01' = {
             { name: 'AZURE_CLIENT_ID', value: migratorIdentity.clientId }
             { name: 'ConnectionStrings__SkeletonMigrations', value: '${postgres};Username=${migratorIdentity.name};Ssl Mode=Require' }
             { name: 'Postgres__EntraAuthentication', value: 'true' }
-            // The API's role is bound to its identity's object ID, not just its name.
-            { name: 'Postgres__AppRoles', value: '${apiIdentity.name}=${apiIdentity.principalId}' }
+            // Each role is bound to its identity's object ID, not just its name.
+            { name: 'Postgres__AppRoles', value: '${apiIdentity.name}=${apiIdentity.principalId},${workerIdentity.name}=${workerIdentity.principalId}' }
           ]
         }
       ]
@@ -155,4 +200,5 @@ resource migrate 'Microsoft.App/jobs@2024-03-01' = {
 
 output apiUrl string = 'https://${api.properties.configuration.ingress.fqdn}'
 output apiAppName string = api.name
+output workerAppName string = worker.name
 output migrateJobName string = migrate.name

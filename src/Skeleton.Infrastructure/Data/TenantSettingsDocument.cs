@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Skeleton.Core.Conversation;
 using Skeleton.Core.Tenancy;
+using Skeleton.Core.Webhooks;
 
 namespace Skeleton.Infrastructure.Data;
 
@@ -12,12 +13,17 @@ namespace Skeleton.Infrastructure.Data;
 //   "displayName": "Northside Cycles",
 //   "webChat": { "publicKey": "pk_test_...", "allowedOrigins": ["https://www.northside.example.com"] },
 //   "replies": { "greeting": "...", "disclosure": "...", "priceRefusal": "...", ... },
-//   "modelBudget": { "tokensPerMinute": 15000 }
+//   "modelBudget": { "tokensPerMinute": 15000 },
+//   "webhooks": { "endpointId": "wh_test_..." }
 // }
 //
 // modelBudget is optional: without it the platform default (ModelBudget:DefaultTokensPerMinute)
 // applies. It's the tenant's own share of the shared model deployment, set by the platform when
 // the tenant is set up; nothing a customer sends can change it.
+//
+// webhooks is optional: a tenant whose workshop system posts events gets an endpoint ID here and
+// its signing key as its own Key Vault secret (tenant-<id>--webhook-signing-key), never in this
+// document.
 public sealed class TenantSettingsDocument
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -36,6 +42,8 @@ public sealed class TenantSettingsDocument
 
     public ModelBudgetSettings? ModelBudget { get; set; }
 
+    public WebhookSettings? Webhooks { get; set; }
+
     public static TenantSettingsDocument Parse(string json) =>
         JsonSerializer.Deserialize<TenantSettingsDocument>(json, Json) ?? throw new JsonException("The tenant settings are empty.");
 
@@ -49,6 +57,7 @@ public sealed class TenantSettingsDocument
             WebChat = WebChat,
             Replies = Replies.OrderBy(reply => reply.Key, StringComparer.Ordinal).ToDictionary(),
             ModelBudget = ModelBudget,
+            Webhooks = Webhooks,
         },
         Json);
 
@@ -58,7 +67,8 @@ public sealed class TenantSettingsDocument
         var record = new TenantRecord(
             Core.Tenancy.TenantId.Parse(TenantId),
             DisplayName,
-            new WebChatEntry(WebChat.PublicKey, WebChat.AllowedOrigins));
+            new WebChatEntry(WebChat.PublicKey, WebChat.AllowedOrigins),
+            Webhooks is null ? null : new WebhookEntry(Webhooks.EndpointId));
         if (ModelBudget is { TokensPerMinute: var tokens } && !TokenBudgetLimits.IsValid(tokens))
         {
             throw new ArgumentException(
@@ -71,6 +81,11 @@ public sealed class TenantSettingsDocument
     public sealed class ModelBudgetSettings
     {
         public int TokensPerMinute { get; set; }
+    }
+
+    public sealed class WebhookSettings
+    {
+        public string EndpointId { get; set; } = "";
     }
 
     public sealed class WebChatSettings

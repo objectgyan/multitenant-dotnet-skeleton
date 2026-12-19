@@ -1,5 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
+  <PropertyGroup>
+    <!-- Shared with the worker, so both read the same local keys (export links, tenant secrets). -->
+    <UserSecretsId>skeleton-local</UserSecretsId>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- Design-time only, for `dotnet ef migrations` with the API as the startup project. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />

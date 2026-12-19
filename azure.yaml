@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
-# azd up: provisions infra/main.bicep, seeds the platform secrets, builds the API image in the
-# registry (no local Docker needed), deploys it, then runs the migrate job. See infra/README.md.
+# azd up: provisions infra/main.bicep, seeds the platform secrets, builds the API and worker
+# images in the registry (no local Docker needed), deploys them, then runs the migrate job. See
+# infra/README.md.
 name: multitenant-dotnet-skeleton
 
 infra:
@@ -11,6 +12,14 @@ infra:
 services:
   api:
     project: ./src/Skeleton.Api
+    language: dotnet
+    host: containerapp
+    docker:
+      path: ./Dockerfile
+      context: ../..
+      remoteBuild: true
+  worker:
+    project: ./src/Skeleton.Worker
     language: dotnet
     host: containerapp
     docker:

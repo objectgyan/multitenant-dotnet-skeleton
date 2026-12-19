@@ -4,23 +4,15 @@ using Skeleton.Core.Tenancy;
 
 namespace Skeleton.Infrastructure.Data;
 
-// Tenants in Postgres. The entry lookup reads tenant_entry_keys with no tenant; everything else
+// Tenants in Postgres. The entry lookups read tenant_entry_keys with no tenant; everything else
 // is read as the found tenant, through the tenant filter and row-level security.
 public sealed class PostgresTenantDirectory(SkeletonDbContextFactory factory) : ITenantDirectory, ITenantSettingsSource
 {
-    public async ValueTask<TenantRecord?> FindByWidgetKeyAsync(string publicKey, CancellationToken cancellationToken)
-    {
-        string? tenantId;
-        await using (var db = factory.CreateForEntry())
-        {
-            tenantId = await db.EntryKeys
-                .Where(key => key.Kind == TenantEntryKeyRow.WidgetKey && key.Value == publicKey)
-                .Select(key => key.TenantId)
-                .SingleOrDefaultAsync(cancellationToken);
-        }
+    public ValueTask<TenantRecord?> FindByWidgetKeyAsync(string publicKey, CancellationToken cancellationToken) =>
+        FindByEntryKeyAsync(TenantEntryKeyRow.WidgetKey, publicKey, cancellationToken);
 
-        return TenantId.TryParse(tenantId, out var id) ? await FindAsync(id, cancellationToken) : null;
-    }
+    public ValueTask<TenantRecord?> FindByWebhookEndpointAsync(string endpointId, CancellationToken cancellationToken) =>
+        FindByEntryKeyAsync(TenantEntryKeyRow.WebhookEndpoint, endpointId, cancellationToken);
 
     public async ValueTask<TenantRecord?> FindAsync(TenantId id, CancellationToken cancellationToken) =>
         (await LoadSettingsAsync(new TenantContext(id), cancellationToken))?.ToProfile().Record;
@@ -44,6 +36,20 @@ public sealed class PostgresTenantDirectory(SkeletonDbContextFactory factory) : 
         return settings.TenantId == tenant.TenantId.Value
             ? settings
             : throw new InvalidOperationException($"The stored settings for tenant '{tenant.TenantId}' name another tenant.");
+    }
+
+    private async ValueTask<TenantRecord?> FindByEntryKeyAsync(string kind, string value, CancellationToken cancellationToken)
+    {
+        string? tenantId;
+        await using (var db = factory.CreateForEntry())
+        {
+            tenantId = await db.EntryKeys
+                .Where(key => key.Kind == kind && key.Value == value)
+                .Select(key => key.TenantId)
+                .SingleOrDefaultAsync(cancellationToken);
+        }
+
+        return TenantId.TryParse(tenantId, out var id) ? await FindAsync(id, cancellationToken) : null;
     }
 }
 
@@ -72,6 +78,10 @@ public sealed class TenantSettingsStore(SkeletonDbContextFactory factory, TimePr
 
         db.EntryKeys.RemoveRange(await db.EntryKeys.Where(key => key.TenantId == tenant.TenantId.Value).ToListAsync(cancellationToken));
         db.EntryKeys.Add(new TenantEntryKeyRow { Kind = TenantEntryKeyRow.WidgetKey, Value = record.WebChat.PublicKey });
+        if (record.Webhooks is { } webhooks)
+        {
+            db.EntryKeys.Add(new TenantEntryKeyRow { Kind = TenantEntryKeyRow.WebhookEndpoint, Value = webhooks.EndpointId });
+        }
 
         try
         {
@@ -79,7 +89,9 @@ public sealed class TenantSettingsStore(SkeletonDbContextFactory factory, TimePr
         }
         catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: UniqueViolation })
         {
-            throw new InvalidOperationException("The widget key in these settings already belongs to another tenant.", exception);
+            // Entry keys are global by design (one key, one tenant), and only the platform's own
+            // onboarding writes them, so naming the clash tells no tenant anything.
+            throw new InvalidOperationException("The widget key or webhook endpoint in these settings already belongs to another tenant.", exception);
         }
 
         await transaction.CommitAsync(cancellationToken);

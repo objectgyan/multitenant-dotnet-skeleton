@@ -10,6 +10,7 @@ public static class DevelopmentTenants
         "shop-northside",
         "Northside Cycles",
         "pk_test_northside00000000001",
+        "wh_test_northside0000000001",
         "northside.example.com",
         "Monday to Friday 9 to 6, Saturday 10 to 4. Closed Sunday.",
         "613-555-0142");
@@ -18,13 +19,14 @@ public static class DevelopmentTenants
         "shop-harbour",
         "Harbour Bike Works",
         "pk_test_harbour000000000001",
+        "wh_test_harbour00000000001",
         "harbourbikes.example.com",
         "Tuesday to Saturday 10 to 7. Closed Sunday and Monday.",
         "902-555-0188");
 
     public static IReadOnlyList<TenantSettingsDocument> All => [Northside, Harbour];
 
-    private static TenantSettingsDocument Shop(string id, string name, string key, string domain, string hours, string phone) => new()
+    private static TenantSettingsDocument Shop(string id, string name, string key, string webhookEndpoint, string domain, string hours, string phone) => new()
     {
         TenantId = id,
         DisplayName = name,
@@ -33,6 +35,7 @@ public static class DevelopmentTenants
             PublicKey = key,
             AllowedOrigins = [$"https://www.{domain}"],
         },
+        Webhooks = new TenantSettingsDocument.WebhookSettings { EndpointId = webhookEndpoint },
         Replies = new Dictionary<string, string>
         {
             ["greeting"] = $"Hi, welcome to {name}. Want to book a repair?",

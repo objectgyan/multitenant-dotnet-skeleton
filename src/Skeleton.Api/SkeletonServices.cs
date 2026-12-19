@@ -1,6 +1,4 @@
 using Azure.Identity;
-using Azure.Security.KeyVault.Secrets;
-using Azure.Storage.Blobs;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -8,11 +6,12 @@ using Npgsql;
 using Skeleton.AI;
 using Skeleton.Api.Chat;
 using Skeleton.Core.Conversation;
+using Skeleton.Core.Idempotency;
 using Skeleton.Core.Tenancy;
+using Skeleton.Core.Webhooks;
 using Skeleton.Infrastructure;
 using Skeleton.Infrastructure.Data;
 using Skeleton.Infrastructure.Security;
-using Skeleton.Infrastructure.Storage;
 using Skeleton.Infrastructure.Tenancy;
 
 namespace Skeleton.Api;
@@ -44,8 +43,16 @@ public static class SkeletonServices
             services.AddSkeletonPostgres(postgres);
         }
 
-        AddTenantStores(services, configuration);
+        services.AddTenantStores(configuration, environment.IsDevelopment());
         AddModel(services, configuration, environment);
+
+        // Webhooks (README checkpoint 13) and export links (checkpoint 14).
+        services.AddSingleton(provider => new WorkshopWebhookGate(
+            provider.GetRequiredService<ITenantDirectory>(),
+            provider.GetService<ITenantSecrets>() ?? throw new InvalidOperationException("Webhooks need tenant secrets: set KeyVault:Uri (user-secrets work in Development)."),
+            provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(_ => ExportLinkKeys.From(configuration, environment.IsDevelopment()));
+        services.AddSingleton<ExportLinkService>();
 
         services.TryAddSingleton<ITenantProfiles, CachedTenantProfiles>();
         services.AddSingleton<ChatConversation>();
@@ -53,7 +60,8 @@ public static class SkeletonServices
         services.AddCors(cors => cors.AddPolicy(ChatSessionEndpoints.CorsPolicy, policy => policy
             .AllowAnyOrigin()
             .WithMethods(HttpMethods.Get, HttpMethods.Post)
-            .WithHeaders("Authorization", "Content-Type")
+            .WithHeaders("Authorization", "Content-Type", IdempotencyKey.Header)
+            .WithExposedHeaders(IdempotencyKey.ReplayedHeader)
             .SetPreflightMaxAge(TimeSpan.FromMinutes(10))));
 
         // Behind Azure Container Apps ingress the client's address arrives in X-Forwarded-For. Only
@@ -67,29 +75,6 @@ public static class SkeletonServices
             options.KnownProxies.Clear();
         });
         return services;
-    }
-
-    // Files, secrets and the cache, all keyed by the TenantContext. Blob storage and Key Vault are
-    // registered when configured: a connection string locally (Azurite), the service URI with
-    // managed identity in Azure.
-    private static void AddTenantStores(IServiceCollection services, IConfiguration configuration)
-    {
-        services.AddMemoryCache();
-        services.TryAddSingleton<ITenantCache, MemoryTenantCache>();
-
-        if (configuration["Storage:ConnectionString"] is { Length: > 0 } storageConnection)
-        {
-            services.TryAddSingleton<ITenantFileStore>(new BlobTenantFileStore(new BlobServiceClient(storageConnection)));
-        }
-        else if (configuration["Storage:ServiceUri"] is { Length: > 0 } storageUri)
-        {
-            services.TryAddSingleton<ITenantFileStore>(new BlobTenantFileStore(new BlobServiceClient(new Uri(storageUri), new DefaultAzureCredential())));
-        }
-
-        if (configuration["KeyVault:Uri"] is { Length: > 0 } vaultUri)
-        {
-            services.TryAddSingleton<ITenantSecrets>(new KeyVaultTenantSecrets(new SecretClient(new Uri(vaultUri), new DefaultAzureCredential())));
-        }
     }
 
     // The model behind every turn. With a "Model" section, the Azure OpenAI deployment through
@@ -142,6 +127,8 @@ public static class SkeletonServices
         _ = services.GetService<SkeletonDbContextFactory>()
             ?? throw new InvalidOperationException($"ConnectionStrings:{DatabaseConnection} must be configured (docker compose locally; Entra ID in Azure).");
         _ = services.GetRequiredService<SessionSigningKeys>();
+        _ = services.GetRequiredService<ExportLinkKeys>();
+        _ = services.GetRequiredService<WorkshopWebhookGate>();
         _ = services.GetRequiredService<ITurnAnalyzerFactory>();
     }
 

@@ -1,10 +1,12 @@
 namespace Skeleton.Core.Tenancy;
 
-// Tenant records and the entry lookup. The lookup is the only tenant data read before a
+// Tenant records and the entry lookups. The lookups are the only tenant data read before a
 // TenantContext exists (tenant_entry_keys).
 public interface ITenantDirectory
 {
     ValueTask<TenantRecord?> FindByWidgetKeyAsync(string publicKey, CancellationToken cancellationToken);
+
+    ValueTask<TenantRecord?> FindByWebhookEndpointAsync(string endpointId, CancellationToken cancellationToken);
 
     ValueTask<TenantRecord?> FindAsync(TenantId id, CancellationToken cancellationToken);
 }
