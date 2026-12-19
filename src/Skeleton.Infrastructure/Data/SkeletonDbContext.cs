@@ -12,7 +12,7 @@ public interface ITenantStamped
 }
 
 // A row that belongs to one tenant: also filtered on read by EF Core and protected by a Postgres
-// row-level security policy (README, "Ten isolation checkpoints").
+// row-level security policy (README, "Fifteen isolation checkpoints").
 public interface ITenantOwned : ITenantStamped;
 
 public sealed class TenantSettingsRow : ITenantOwned
