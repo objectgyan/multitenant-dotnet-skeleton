@@ -1,6 +1,6 @@
 // Two Key Vaults, both RBAC-only with purge protection:
 // * platform: the session and export link signing keys ("platform--..." secrets), read by the
-//   API and the worker, seeded by the deploying person's postprovision hook;
+//   API only, seeded by the deploying person's postprovision hook;
 // * tenants: each tenant's own secrets ("tenant-<id>--<name>", such as its webhook signing key),
 //   read by the API only.
 
@@ -8,7 +8,6 @@ param location string
 param tags object
 param resourceToken string
 param apiPrincipalId string
-param workerPrincipalId string
 
 @description('Who seeds the platform secrets (the person running azd). Empty to skip.')
 param deployerPrincipalId string = ''
@@ -53,16 +52,6 @@ resource platformReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(platform.id, apiPrincipalId, secretsUser)
   properties: {
     principalId: apiPrincipalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', secretsUser)
-  }
-}
-
-resource workerPlatformReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: platform
-  name: guid(platform.id, workerPrincipalId, secretsUser)
-  properties: {
-    principalId: workerPrincipalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', secretsUser)
   }

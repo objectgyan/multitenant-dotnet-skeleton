@@ -1,6 +1,9 @@
 using System.Buffers.Text;
 using System.Net;
 using System.Text;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Skeleton.Api;
 using Skeleton.Core.Exports;
 using Skeleton.Core.Jobs;
 using Skeleton.Core.Tenancy;
@@ -141,6 +144,48 @@ public sealed class ExportLinkTests(TenantDatabaseFixture db, AzuriteFixture azu
 
         using var after = await api.Client.GetAsync(link, Ct);
         after.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    // The operator's path, end to end: the API image's export-link command makes the day's export as
+    // the tenant and prints a link, and the link downloads that tenant's file and no one else's.
+    [Fact]
+    public async Task The_export_link_command_prints_a_link_that_downloads_the_tenants_export()
+    {
+        using var api = Api();
+        var day = new DateOnly(2034, 4, 3);
+        using var output = new StringWriter();
+        var configuration = api.Services.GetRequiredService<IConfiguration>();
+
+        var exit = await ExportLinkCommand.RunAsync(
+            api.Services, configuration, isDevelopment: true, ["--tenant", "shop-harbour", "--day", $"{day:yyyy-MM-dd}", "--hours", "2"], output, Ct);
+
+        exit.ShouldBe(0);
+        var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        lines[0].ShouldStartWith($"bookings-{day:yyyy-MM-dd}.csv");
+        var link = new Uri(lines[1]);
+        link.AbsolutePath.ShouldStartWith("/v1/exports/");
+
+        using var response = await api.Client.GetAsync(link.PathAndQuery, Ct);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await new PostgresBookingExports(db.Factory).FindByDayAsync(TenantDatabaseFixture.Harbour, day, Ct)).ShouldNotBeNull();
+        (await new PostgresBookingExports(db.Factory).FindByDayAsync(TenantDatabaseFixture.Northside, day, Ct)).ShouldBeNull();
+        var token = link.Segments[^1];
+        api.Logs.Events.ShouldAllBe(entry => !entry.Message.Contains(token, StringComparison.Ordinal), "the link is printed, never logged");
+    }
+
+    [Theory]
+    [InlineData("--tenant", "shop-nobody", "--day", "2034-04-03")]
+    [InlineData("--tenant", "shop-harbour", "--day", "April 3")]
+    [InlineData("--tenant", "shop-harbour", "--day", "2034-04-03", "--hours", "48")]
+    public async Task The_export_link_command_refuses_an_unknown_tenant_or_bad_options(params string[] args)
+    {
+        using var api = Api();
+        using var output = new StringWriter();
+
+        var exit = await ExportLinkCommand.RunAsync(api.Services, api.Services.GetRequiredService<IConfiguration>(), isDevelopment: true, args, output, Ct);
+
+        exit.ShouldNotBe(0);
+        output.ToString().ShouldBeEmpty();
     }
 
     [Fact]

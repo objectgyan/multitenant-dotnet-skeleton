@@ -103,6 +103,8 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'Model__DeploymentType', value: modelDeploymentType }
             // Ingress is the only way in, so the nearest X-Forwarded-For hop is the client.
             { name: 'ForwardedHeaders__Enabled', value: 'true' }
+            // The API's own public address, for the links the export-link command prints.
+            { name: 'Links__BaseUrl', value: 'https://ca-skel-api.${environment.properties.defaultDomain}/' }
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insightsConnectionString }
           ]
           probes: [
@@ -122,8 +124,8 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
 
 // The tenant jobs (README checkpoint 12): webhook events, booking exports and the retention
 // purge, each once per tenant as that tenant. No ingress, nothing listens. It connects to Postgres
-// as its own role, never the owner's; it reads only the platform vault (the export link keys) and
-// writes only Blob storage, and holds no model or tenant-vault access.
+// as its own role, never the owner's, and writes Blob storage; it signs nothing, so it holds no
+// Key Vault access at all, and no model access.
 resource worker 'Microsoft.App/containerApps@2024-03-01' = {
   name: 'ca-skel-worker'
   location: location
@@ -147,9 +149,7 @@ resource worker 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'AZURE_CLIENT_ID', value: workerIdentity.clientId }
             { name: 'ConnectionStrings__Skeleton', value: '${postgres};Username=${workerIdentity.name};Ssl Mode=Require' }
             { name: 'Postgres__EntraAuthentication', value: 'true' }
-            { name: 'KeyVault__PlatformUri', value: platformVaultUri }
             { name: 'Storage__ServiceUri', value: blobEndpoint }
-            { name: 'Links__BaseUrl', value: 'https://${api.properties.configuration.ingress.fqdn}/' }
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insightsConnectionString }
           ]
         }

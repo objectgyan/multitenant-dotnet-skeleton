@@ -53,6 +53,7 @@ API_SETTINGS = {
     "Model__DeploymentType": None,
     "APPLICATIONINSIGHTS_CONNECTION_STRING": None,
     "ForwardedHeaders__Enabled": "true",
+    "Links__BaseUrl": None,
     "ASPNETCORE_ENVIRONMENT": "Production",
 }
 
@@ -60,15 +61,14 @@ WORKER_SETTINGS = {
     "AZURE_CLIENT_ID": None,
     "ConnectionStrings__Skeleton": None,
     "Postgres__EntraAuthentication": "true",
-    "KeyVault__PlatformUri": None,
     "Storage__ServiceUri": None,
-    "Links__BaseUrl": None,
     "APPLICATIONINSIGHTS_CONNECTION_STRING": None,
     "DOTNET_ENVIRONMENT": "Production",
 }
 
-# What a background job must never hold: the owner's connection, the model, or the tenant vault.
-WORKER_FORBIDDEN = {"ConnectionStrings__SkeletonMigrations", "Postgres__AppRoles", "Model__Endpoint", "KeyVault__Uri"}
+# What a background job must never hold: the owner's connection, the model, or any Key Vault
+# (it signs nothing, and tenant secrets are the API's).
+WORKER_FORBIDDEN = {"ConnectionStrings__SkeletonMigrations", "Postgres__AppRoles", "Model__Endpoint", "KeyVault__Uri", "KeyVault__PlatformUri"}
 
 MIGRATE_SETTINGS = {
     "AZURE_CLIENT_ID": None,
@@ -77,6 +77,8 @@ MIGRATE_SETTINGS = {
     "Postgres__AppRoles": None,
     "ASPNETCORE_ENVIRONMENT": "Production",
 }
+
+KEY_VAULT_TYPE = "Microsoft.KeyVault/vaults"
 
 CONNECTION_STRINGS = {"ConnectionStrings__Skeleton", "ConnectionStrings__SkeletonMigrations"}
 
@@ -182,6 +184,11 @@ def main(path):
         elif kind == "Microsoft.Authorization/roleAssignments":
             role = props.get("roleDefinitionId", "")
             expect(not any(broad in role for broad in BROAD_ROLES), f"broad role assigned: {role}")
+            # No Key Vault role for the worker, on either vault.
+            expect(
+                not (KEY_VAULT_TYPE in str(resource.get("scope", "")) and "worker" in str(props.get("principalId", ""))),
+                "the worker must have no Key Vault role",
+            )
         elif kind in ("Microsoft.App/containerApps", "Microsoft.App/jobs"):
             configuration = props.get("configuration", {})
             expect(not configuration.get("secrets"), f"{resource.get('name')}: no Container Apps secrets; use the managed identity")

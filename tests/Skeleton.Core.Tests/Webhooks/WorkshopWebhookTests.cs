@@ -129,7 +129,7 @@ public sealed class WorkshopWebhookTests
     public async Task A_tenant_without_a_signing_key_accepts_nothing()
     {
         var body = Body();
-        var gate = new WorkshopWebhookGate(new Directory(), new Secrets(new() { ["tenant-shop-harbour--webhook-signing-key"] = HarbourKey }), new FixedClock());
+        var gate = new WorkshopWebhookGate(new Directory(), new Secrets(new() { ["tenant-shop-harbour--webhook-signing-key"] = HarbourKey }), new Cache(), new FixedClock());
 
         (await gate.CheckAsync(Northside.Webhooks!.EndpointId, WebhookSignature.Create(NorthsideKey, Now, body), body, Ct)).Rejection.ShouldBe(WebhookRejection.NoSigningKey);
     }
@@ -153,15 +153,38 @@ public sealed class WorkshopWebhookTests
             ["tenant-shop-northside--webhook-signing-key-previous"] = NorthsideKey,
         });
 
-        var check = await new WorkshopWebhookGate(new Directory(), secrets, new FixedClock()).CheckAsync(Northside.Webhooks!.EndpointId, WebhookSignature.Create(NorthsideKey, Now, body), body, Ct);
+        var check = await new WorkshopWebhookGate(new Directory(), secrets, new Cache(), new FixedClock()).CheckAsync(Northside.Webhooks!.EndpointId, WebhookSignature.Create(NorthsideKey, Now, body), body, Ct);
         check.Rejection.ShouldBeNull();
     }
 
-    private static WorkshopWebhookGate Gate() => new(new Directory(), new Secrets(new()
+    [Fact]
+    public async Task A_tenants_keys_are_read_once_and_cached_under_that_tenant()
+    {
+        var secrets = Keys();
+        var cache = new Cache();
+        var gate = new WorkshopWebhookGate(new Directory(), secrets, cache, new FixedClock());
+        var body = Body();
+
+        for (var call = 0; call < 5; call++)
+        {
+            // Forged or not, a burst of calls reads the vault once.
+            await gate.CheckAsync(Northside.Webhooks!.EndpointId, WebhookSignature.Create(call % 2 == 0 ? NorthsideKey : HarbourKey, Now, body), body, Ct);
+        }
+
+        await gate.CheckAsync(Harbour.Webhooks!.EndpointId, WebhookSignature.Create(HarbourKey, Now, body), body, Ct);
+
+        secrets.Requested.Count(name => name.StartsWith("tenant-shop-northside--", StringComparison.Ordinal)).ShouldBe(2, "current and previous, once");
+        secrets.Requested.Count(name => name.StartsWith("tenant-shop-harbour--", StringComparison.Ordinal)).ShouldBe(2);
+        cache.Keys.ShouldBe(["tenant:shop-northside:webhook-signing-keys", "tenant:shop-harbour:webhook-signing-keys"], ignoreOrder: true);
+    }
+
+    private static WorkshopWebhookGate Gate() => new(new Directory(), Keys(), new Cache(), new FixedClock());
+
+    private static Secrets Keys() => new(new()
     {
         ["tenant-shop-northside--webhook-signing-key"] = NorthsideKey,
         ["tenant-shop-harbour--webhook-signing-key"] = HarbourKey,
-    }), new FixedClock());
+    });
 
     private static byte[] Body(string day = "tuesday", string extra = "") => Encoding.UTF8.GetBytes(
         $$"""{ "id": "evt_0001abcd", "type": "booking.confirmed", "bookingId": "{{Booking}}", "dropOffDay": "{{day}}"{{extra}} }""");
@@ -183,8 +206,37 @@ public sealed class WorkshopWebhookTests
     // Named exactly as Key Vault names them, so the tenant part comes from the TenantContext.
     private sealed class Secrets(Dictionary<string, string> values) : ITenantSecrets
     {
-        public Task<string?> GetAsync(TenantContext tenant, string name, CancellationToken cancellationToken) =>
-            Task.FromResult(values.GetValueOrDefault(TenantStorageNames.Secret(tenant, name)));
+        public List<string> Requested { get; } = [];
+
+        public Task<string?> GetAsync(TenantContext tenant, string name, CancellationToken cancellationToken)
+        {
+            var full = TenantStorageNames.Secret(tenant, name);
+            Requested.Add(full);
+            return Task.FromResult(values.GetValueOrDefault(full));
+        }
+    }
+
+    // Keyed the way MemoryTenantCache keys it.
+    private sealed class Cache : ITenantCache
+    {
+        private readonly Dictionary<string, object?> _entries = [];
+
+        public IReadOnlyCollection<string> Keys => _entries.Keys;
+
+        public async Task<T> GetOrCreateAsync<T>(TenantContext tenant, string key, Func<CancellationToken, Task<T>> create, TimeSpan lifetime, CancellationToken cancellationToken)
+        {
+            var full = TenantStorageNames.CacheKey(tenant, key);
+            if (_entries.TryGetValue(full, out var cached))
+            {
+                return (T)cached!;
+            }
+
+            var value = await create(cancellationToken);
+            _entries[full] = value;
+            return value;
+        }
+
+        public void Remove(TenantContext tenant, string key) => _entries.Remove(TenantStorageNames.CacheKey(tenant, key));
     }
 
     private sealed class FixedClock : TimeProvider

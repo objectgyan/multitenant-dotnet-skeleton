@@ -26,12 +26,12 @@ One resource group, `rg-skel-<env>`. Names end in a token derived from the subsc
 | Identity | Can |
 | -- | -- |
 | `skel_api_…` | Pull images; read both vaults (Key Vault Secrets User); read and write blobs; call the model (Cognitive Services OpenAI User); send telemetry; sign in to Postgres as its own role |
-| `skel_worker_…` | Pull images; read the platform vault only (the export link keys); read and write blobs; send telemetry; sign in to Postgres as its own role. No model, no tenant vault |
+| `skel_worker_…` | Pull images; read and write blobs; send telemetry; sign in to Postgres as its own role. No Key Vault (it signs nothing), no model |
 | `skel_migrator_…` | Pull images; Postgres Entra admin (creates the API's and the worker's roles, owns the tables) |
 | The person running azd | Key Vault Secrets Officer on the platform vault, to seed it |
 | `SKEL_INSIGHTS_READER_IDS` | Read Application Insights and Log Analytics |
 
-The identity names are also their Postgres role names. The API's and the worker's roles are ordinary roles: no superuser or `BYPASSRLS`, and they own no tables, so row-level security applies to both. A background job gets no rights a request doesn't have: the worker never holds the owner's connection (the template check fails if it gets `ConnectionStrings__SkeletonMigrations`, `Postgres__AppRoles`, the model or the tenant vault), and it refuses to start on a role that could bypass row-level security.
+The identity names are also their Postgres role names. The API's and the worker's roles are ordinary roles: no superuser or `BYPASSRLS`, and they own no tables, so row-level security applies to both. A background job gets no rights a request doesn't have: the worker never holds the owner's connection (the template check fails if it gets `ConnectionStrings__SkeletonMigrations`, `Postgres__AppRoles`, the model, either Key Vault or a Key Vault role), and it refuses to start on a role that could bypass row-level security.
 
 ## Tenant isolation in the shared tier
 
@@ -111,7 +111,7 @@ A tenant whose workshop system posts webhooks needs `webhooks.endpointId` in its
 
 ## Export links
 
-`az containerapp exec -g <group> -n ca-skel-worker --command "dotnet Skeleton.Worker.dll export-link --tenant <id> --day <yyyy-MM-dd>"` prints a download link valid for an hour (`--hours` up to 24). The link is a credential while it lasts: send it only to the tenant's own staff. Deleting the export (the retention job does after 30 days) ends every link to it.
+`az containerapp exec -g <group> -n ca-skel-api --command "dotnet Skeleton.Api.dll export-link --tenant <id> --day <yyyy-MM-dd>"` prints a download link valid for an hour (`--hours` up to 24), making the day's export first if the worker hasn't yet. It runs in the API image because the API holds the link keys; `Links__BaseUrl` gives it the API's own address. The link is a credential while it lasts: send it only to the tenant's own staff. Deleting the export (the retention job does after 30 days) ends every link to it.
 
 ## Rotating the session signing key
 
@@ -122,7 +122,7 @@ A tenant whose workshop system posts webhooks needs `webhooks.endpointId` in its
 
 Signing keys only ever come from the vault; the template check fails if an app setting named `SessionTokens__*` or `ExportLinks__*` appears.
 
-The export link keys (`platform--ExportLinks--…`) rotate the same way; restart the API and the worker, and delete the old key after a day, when links signed with it have expired.
+The export link keys (`platform--ExportLinks--…`) rotate the same way: restart the API, and delete the old key after a day, when links signed with it have expired.
 
 ## Parameters (`azd env set`)
 

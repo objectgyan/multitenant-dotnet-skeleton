@@ -1,15 +1,19 @@
 using System.Globalization;
 using Skeleton.Core.Exports;
 using Skeleton.Core.Tenancy;
+using Skeleton.Infrastructure.Data;
 using Skeleton.Infrastructure.Security;
 
-namespace Skeleton.Worker;
+namespace Skeleton.Api;
 
-// "Skeleton.Worker export-link --tenant <id> --day <yyyy-MM-dd> [--hours <1-24>]": makes that
-// day's export for the tenant if the job hasn't yet (the same code, as the tenant), then prints a
-// signed download link to it. For whoever looks after the tenant; in a product the link would go
-// to the shop's own staff address. The link is a credential while it lasts, so it's printed for
-// the operator and never logged.
+// "Skeleton.Api export-link --tenant <id> --day <yyyy-MM-dd> [--hours <1-24>]": makes that day's
+// export for the tenant if the worker hasn't yet (the same job code, as the tenant), then prints
+// a signed download link to it, and exits. For whoever looks after the tenant; in a product the
+// link would go to the shop's own staff address. The link is a credential while it lasts, so it's
+// printed for the operator and never logged.
+//
+// It runs in the API image because the API already holds the export link keys, which it needs to
+// check links. The worker signs nothing, so it gets no Key Vault access at all.
 //
 //   Links:BaseUrl   the API's public https address (http://localhost:5080/ in Development)
 public static class ExportLinkCommand
@@ -37,7 +41,7 @@ public static class ExportLinkCommand
         var links = services.GetRequiredService<ExportLinkService>();
         if (links.IsEphemeral)
         {
-            await Console.Error.WriteLineAsync($"{ExportLinkKeys.Section}:CurrentKeyId and {ExportLinkKeys.Section}:Keys aren't set, so the API couldn't check the link. Set them in user-secrets (shared by the API and the worker).");
+            await Console.Error.WriteLineAsync($"{ExportLinkKeys.Section}:CurrentKeyId and {ExportLinkKeys.Section}:Keys aren't set, so a running API couldn't check the link. Set them in user-secrets.");
             return 2;
         }
 
@@ -47,11 +51,17 @@ public static class ExportLinkCommand
             return 1;
         }
 
+        if (services.GetService<ITenantFileStore>() is not { } files)
+        {
+            await Console.Error.WriteLineAsync("Exports are written to Blob storage: set Storage:ServiceUri (Storage:ConnectionString locally).");
+            return 2;
+        }
+
         var tenant = new TenantContext(tenantId);
         var exports = services.GetRequiredService<IBookingExports>();
         if (await exports.FindByDayAsync(tenant, day, cancellationToken) is not { } export)
         {
-            export = await services.GetRequiredService<BookingExportJob>().ExportAsync(tenant, day, cancellationToken)
+            export = await new BookingExportJob(exports, files, services.GetRequiredService<TimeProvider>()).ExportAsync(tenant, day, cancellationToken)
                 ?? await exports.FindByDayAsync(tenant, day, cancellationToken)
                 ?? throw new InvalidOperationException("The export couldn't be read back.");
         }

@@ -50,6 +50,7 @@ public static class SkeletonServices
         services.AddSingleton(provider => new WorkshopWebhookGate(
             provider.GetRequiredService<ITenantDirectory>(),
             provider.GetService<ITenantSecrets>() ?? throw new InvalidOperationException("Webhooks need tenant secrets: set KeyVault:Uri (user-secrets work in Development)."),
+            provider.GetRequiredService<ITenantCache>(),
             provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton(_ => ExportLinkKeys.From(configuration, environment.IsDevelopment()));
         services.AddSingleton<ExportLinkService>();

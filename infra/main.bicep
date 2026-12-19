@@ -125,7 +125,6 @@ module secrets 'modules/secrets.bicep' = {
     tags: tags
     resourceToken: resourceToken
     apiPrincipalId: identities.outputs.api.principalId
-    workerPrincipalId: identities.outputs.worker.principalId
     deployerPrincipalId: principalId
     deployerPrincipalType: principalType
   }

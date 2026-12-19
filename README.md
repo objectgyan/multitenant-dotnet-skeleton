@@ -50,8 +50,9 @@ src/Skeleton.Core            tenancy model, entry resolution, the booking state 
                              webhook checks, exports, idempotency keys (no dependencies)
 src/Skeleton.AI              IChatClient pipeline, prompt and the TurnAnalysis schema
 src/Skeleton.Infrastructure  EF Core, Postgres RLS, migrations, session tokens, Blob, Key Vault, telemetry
-src/Skeleton.Api             minimal APIs, the session filter, webhooks, export downloads, the migrate command
-src/Skeleton.Worker          the tenant jobs and the export-link command
+src/Skeleton.Api             minimal APIs, the session filter, webhooks, export downloads, the migrate and
+                             export-link commands
+src/Skeleton.Worker          the tenant jobs (no Key Vault access: it signs nothing)
 tests/Skeleton.Core.Tests          unit tests
 tests/Skeleton.AI.Tests            model pipeline and telemetry, with a fake IChatClient
 tests/Skeleton.Integration.Tests   Testcontainers Postgres and Azurite; the cross-tenant suite
@@ -79,8 +80,8 @@ The first ten keep each tenant's data to itself on the request path. The elevent
 | 10 | Logs and traces | Spans and metrics are tagged with the tenant and carry IDs, intents, counts and durations, never message text; service errors are replaced with content-free ones before telemetry sees them; security events never log tokens, keys or message text | n/a | `ModelTelemetry`, `ContentFreeErrors`, `SecurityEvents` | `ModelTelemetryTests`, `ChatTurnAnalyzerTests`, `Api/ChatSessionTests` |
 | 11 | Capacity | Every model call reserves its worst case (prompt estimate plus the output cap) against the tenant's tokens-per-minute budget, then settles to actual usage; the budget is a sliding minute held in Postgres, so every replica shares one budget, and it comes from the tenant's settings or the platform default, never from the request; in front, per-replica limits on messages per session and session starts per address | 429 with `Retry-After`; the model isn't called and the message isn't saved; event 6004 and `skeleton.model.rejections` for the tenant. If the budget can't be checked, 503 (fail closed) | `TenantTokenBudgetClient`, `PostgresTenantTokenBudget`, `SlidingTokenWindow`, `ChatRequestLimits` | `CrossTenant/CapacityTests`, `TenantTokenBudgetTests` (AI and Data) |
 | 12 | Background jobs | The worker connects as its own role, which row-level security applies to; it refuses the owner's connection outside Development, and startup refuses a role that could bypass RLS. Each job runs once per tenant under that tenant's `TenantContext` and can't list, choose or switch tenants; what it reads (a queued event, a stored row) can't change which tenant it is. Each run handles a bounded batch with a per-tenant time limit, and the first tenant rotates, so one tenant's backlog or failure doesn't hold up the others. The purge deletes as the tenant, with no `IgnoreQueryFilters` | The tenant's run is recorded as failed or timed out (event 7002, `skeleton.jobs.failures`) and the other tenants run; rows outside the tenant are never seen | `TenantJobRunner`, `TenantJobService`, `WorkerServices`, `RetentionJob` | `CrossTenant/BackgroundJobTests`, `TenantJobRunnerTests` |
-| 13 | Webhooks | The endpoint ID in the URL maps to one tenant, and that tenant's own signing key (its Key Vault secret, current or previous) must have signed the timestamp and the raw body, within five minutes, compared in fixed time; only then is the body read, and a tenant named in it is ignored. Event IDs are unique per tenant; each tenant's queue is capped and the endpoint is rate limited | 401 for every refusal of the caller, whatever the check (event 4006); 429 when the tenant's queue is full (event 4009); 413 over 16 KB | `WorkshopWebhookGate`, `WebhookSignature`, `WebhookEndpoints`, `PostgresWebhookInbox` | `CrossTenant/WebhookTests`, `WorkshopWebhookTests` |
-| 14 | Export links | A download link is signed (HMAC-SHA256, its own keys, key ID for rotation), expires within 24 hours, and names a tenant and an export ID, never a path. At download time, every time: the signature and expiry, the tenant still exists, the `TenantContext` is set from the token, the export is found as that tenant (a validly signed link pairing one tenant with another's export finds nothing), and the file is read from the tenant's container at the stored path. A purged export ends every link. The GET changes nothing | 404 for every failure (event 4007); `no-store`, `nosniff`, `no-referrer` on the download | `ExportLinkService`, `ExportLinkEndpoints`, `BookingExportJob`, `BookingCsv` | `CrossTenant/ExportLinkTests`, `BookingCsvTests` |
+| 13 | Webhooks | The endpoint ID in the URL maps to one tenant, and that tenant's own signing key (its Key Vault secret, current or previous) must have signed the timestamp and the raw body, within five minutes, compared in fixed time; only then is the body read, and a tenant named in it is ignored. Event IDs are unique per tenant; each tenant's queue is capped, the endpoint is rate limited, and the tenant's keys are cached for five minutes under a tenant-scoped key, so a burst of calls, forged or not, doesn't become a burst of reads on the shared Key Vault | 401 for every refusal of the caller, whatever the check (event 4006); 429 when the tenant's queue is full (event 4009); 413 over 16 KB | `WorkshopWebhookGate`, `WebhookSignature`, `WebhookEndpoints`, `PostgresWebhookInbox` | `CrossTenant/WebhookTests`, `WorkshopWebhookTests` |
+| 14 | Export links | A download link is signed (HMAC-SHA256, its own keys, key ID for rotation), expires within 24 hours, and names a tenant and an export ID, never a path. At download time, every time: the signature and expiry, the tenant still exists, the `TenantContext` is set from the token, the export is found as that tenant (a validly signed link pairing one tenant with another's export finds nothing), and the file is read from the tenant's container at the stored path. A purged export ends every link. The GET changes nothing | 404 for every failure (event 4007); `no-store`, `nosniff`, `no-referrer` on the download | `ExportLinkService`, `ExportLinkEndpoints`, `ExportLinkCommand`, `BookingExportJob`, `BookingCsv` | `CrossTenant/ExportLinkTests`, `BookingCsvTests` |
 | 15 | Unique keys and idempotency | Every unique index on a tenant table leads with `tenant_id`, and every foreign key between tenant tables includes it (Postgres checks foreign keys without RLS), checked against the database's own catalog with a short list of reasoned exemptions. Idempotency keys are unique on (tenant_id, key), with the tenant from the connection: the same key from two tenants is two results, and a key reused with a different body or target gets 422, never another tenant's stored response. Only a reply is stored, never a token; a refused send frees its key | 422 (event 4008); 409 while the first request is still running | `PostgresIdempotencyStore`, `IdempotencyKey`, `SkeletonDbContext` | `CrossTenant/UniqueKeyTests`, `CrossTenant/IdempotencyTests` |
 
 ### The cross-tenant suite
@@ -141,7 +142,7 @@ Try the same key from `https://www.harbourbikes.example.com`, or the session wit
 
 Send the message again with `-H "Idempotency-Key: order-0001"` twice: the second reply is the first one replayed (`Idempotent-Replayed: true`), and the same key with different text gets 422.
 
-The async paths need keys the API and the worker share. Both projects use the same user-secrets ID, so set them once, with your own random values:
+The async paths need keys of their own. Set them in the API's user-secrets, with your own random values:
 
 ```
 dotnet user-secrets --project src/Skeleton.Api set ExportLinks:CurrentKeyId local
@@ -149,10 +150,10 @@ dotnet user-secrets --project src/Skeleton.Api set ExportLinks:Keys:local "<32 r
 dotnet user-secrets --project src/Skeleton.Api set "TenantSecrets:shop-northside:webhook-signing-key" "<a random secret>"
 ```
 
-Then a workshop event is `POST /v1/webhooks/workshop/wh_test_northside0000000001` with a `Webhook-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">` header, and a day's export and its link come from the worker:
+Then a workshop event is `POST /v1/webhooks/workshop/wh_test_northside0000000001` with a `Webhook-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">` header, and a day's export and its link come from the API's `export-link` command (it holds the link keys; the worker holds none):
 
 ```
-dotnet run --project src/Skeleton.Worker -- export-link --tenant shop-northside --day 2026-12-18
+dotnet run --project src/Skeleton.Api -- export-link --tenant shop-northside --day 2026-12-18
 ```
 
 Open the printed link to download the CSV. Change a character of it, or wait an hour, and it's a bare 404.

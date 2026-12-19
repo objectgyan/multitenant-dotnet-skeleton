@@ -12,7 +12,7 @@ namespace Skeleton.Infrastructure.Security;
 // session keys, so neither kind of token can be passed off as the other.
 //
 // "ExportLinks": { "CurrentKeyId": "...", "Keys": { "<id>": "<base64, 32+ bytes>" } }, from the
-// platform Key Vault in Azure and user-secrets locally (shared by the API and the worker).
+// platform Key Vault in Azure and user-secrets locally. Only the API holds them.
 public sealed class ExportLinkKeys
 {
     public const string Section = "ExportLinks";

@@ -1,4 +1,4 @@
-# The worker image: the tenant jobs, and the export-link command. Build from the repo root:
+# The worker image: the tenant jobs. Build from the repo root:
 #   docker build -f src/Skeleton.Worker/Dockerfile .
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build

@@ -195,12 +195,20 @@ public sealed record WebhookCheck(TenantContext? Tenant, WorkshopEvent? Event, W
 // own signing key (its Key Vault secret, current or previous) must have signed this body within
 // the last five minutes; only then is the body read. One tenant's key can't sign for another
 // tenant's endpoint, and a payload can't name its tenant.
-public sealed class WorkshopWebhookGate(ITenantDirectory directory, ITenantSecrets secrets, TimeProvider time)
+//
+// A tenant's keys are cached for KeyLifetime under a tenant-scoped key, so a burst of calls to one
+// endpoint, forged or not, doesn't become a burst of reads on the Key Vault every tenant shares. A
+// rotated key takes effect within that time; the previous key keeps verifying meanwhile.
+public sealed class WorkshopWebhookGate(ITenantDirectory directory, ITenantSecrets secrets, ITenantCache cache, TimeProvider time)
 {
     public const string SigningKey = "webhook-signing-key";
 
     // Accepted alongside the current key while a rotation is under way.
     public const string PreviousSigningKey = "webhook-signing-key-previous";
+
+    public static readonly TimeSpan KeyLifetime = TimeSpan.FromMinutes(5);
+
+    private const string KeysCacheKey = "webhook-signing-keys";
 
     public async Task<WebhookCheck> CheckAsync(string? endpointId, string? signature, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
     {
@@ -216,15 +224,7 @@ public sealed class WorkshopWebhookGate(ITenantDirectory directory, ITenantSecre
         }
 
         var tenant = new TenantContext(record.Id);
-        var keys = new List<string>(2);
-        foreach (var name in new[] { SigningKey, PreviousSigningKey })
-        {
-            if (await secrets.GetAsync(tenant, name, cancellationToken).ConfigureAwait(false) is { Length: > 0 } key)
-            {
-                keys.Add(key);
-            }
-        }
-
+        var keys = await cache.GetOrCreateAsync(tenant, KeysCacheKey, token => SigningKeysAsync(tenant, token), KeyLifetime, cancellationToken).ConfigureAwait(false);
         if (keys.Count == 0)
         {
             return WebhookCheck.Reject(WebhookRejection.NoSigningKey);
@@ -238,6 +238,20 @@ public sealed class WorkshopWebhookGate(ITenantDirectory directory, ITenantSecre
         return WorkshopEvent.Parse(body.Span) is { } parsed
             ? new WebhookCheck(tenant, parsed, null)
             : WebhookCheck.Reject(WebhookRejection.MalformedEvent);
+    }
+
+    private async Task<IReadOnlyList<string>> SigningKeysAsync(TenantContext tenant, CancellationToken cancellationToken)
+    {
+        var keys = new List<string>(2);
+        foreach (var name in new[] { SigningKey, PreviousSigningKey })
+        {
+            if (await secrets.GetAsync(tenant, name, cancellationToken).ConfigureAwait(false) is { Length: > 0 } key)
+            {
+                keys.Add(key);
+            }
+        }
+
+        return keys;
     }
 }
 

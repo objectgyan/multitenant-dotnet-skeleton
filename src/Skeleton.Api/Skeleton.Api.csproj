@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <!-- Shared with the worker, so both read the same local keys (export links, tenant secrets). -->
+    <!-- Local keys: session tokens, export links, tenant secrets such as webhook signing keys. -->
     <UserSecretsId>skeleton-local</UserSecretsId>
   </PropertyGroup>
 

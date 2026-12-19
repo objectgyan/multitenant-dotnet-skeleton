@@ -39,6 +39,12 @@ if (app.Environment.IsDevelopment())
 
 await app.Services.EnsureRowLevelSecurityAppliesAsync(CancellationToken.None);
 
+// "export-link": prints a signed download link to one tenant's export, then exits.
+if (args is [ExportLinkCommand.Name, ..])
+{
+    return await ExportLinkCommand.RunAsync(app.Services, app.Configuration, app.Environment.IsDevelopment(), args[1..], Console.Out, CancellationToken.None);
+}
+
 if (app.Configuration.GetValue<bool>("ForwardedHeaders:Enabled"))
 {
     app.UseForwardedHeaders();

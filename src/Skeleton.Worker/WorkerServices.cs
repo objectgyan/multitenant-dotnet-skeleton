@@ -6,14 +6,14 @@ using Skeleton.Core.Tenancy;
 using Skeleton.Core.Webhooks;
 using Skeleton.Infrastructure;
 using Skeleton.Infrastructure.Data;
-using Skeleton.Infrastructure.Security;
 
 namespace Skeleton.Worker;
 
 // The worker's services: the same Postgres ports and tenant stores as the API, reached as the
 // worker's own app role, and the tenant jobs (README checkpoint 12). A job never runs with
 // broader credentials than a request: the worker connects as a role row-level security applies
-// to, it refuses the owner's connection outside Development, and startup checks the role.
+// to, it refuses the owner's connection outside Development, and startup checks the role. It
+// signs nothing and reads no Key Vault: no platform keys, no tenant secrets.
 public static class WorkerServices
 {
     public const string DatabaseConnection = "Skeleton";
@@ -37,8 +37,6 @@ public static class WorkerServices
         services.TryAddSingleton(TimeProvider.System);
         services.AddSkeletonPostgres(postgres);
         services.AddTenantStores(configuration, isDevelopment);
-        services.AddSingleton(_ => ExportLinkKeys.From(configuration, isDevelopment));
-        services.AddSingleton<ExportLinkService>();
 
         services.AddSingleton(provider => new TenantJobRunner(
             provider.GetRequiredService<ITenantCatalog>(),
@@ -77,7 +75,6 @@ public static class WorkerServices
 
         await services.GetRequiredService<SkeletonDbContextFactory>().EnsureRowLevelSecurityAppliesAsync(cancellationToken);
         _ = services.GetRequiredService<BookingExportJob>();
-        _ = services.GetRequiredService<ExportLinkKeys>();
     }
 
     private static ITenantFileStore FileStore(IServiceProvider provider) =>
